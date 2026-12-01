@@ -1,0 +1,121 @@
+# Build, test and publish the Hazelcast MCP Server.
+#
+#   verify  - ./mvnw verify: unit tests plus integration tests that start a Hazelcast 5.3 and a
+#             5.7 member with Testcontainers (Docker is available on the hosted runners).
+#   docker  - builds the container image and, if Docker Hub credentials are configured, pushes it
+#             as <DOCKER_USERNAME>/hazelcast-mcp-server.
+#
+# Repository secrets used by the docker job (Settings > Secrets and variables > Actions):
+#   DOCKER_USERNAME   Docker Hub user or organisation
+#   DOCKER_PASSWORD   Docker Hub password, or better an access token with write permission
+# Without them the image is still built (so the Dockerfile stays verified) but not pushed.
+#
+# Image tags:  latest (default branch) | <branch name> | <version> for git tags vX.Y.Z | sha-<short>
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Pull Hazelcast test images
+        run: |
+          docker pull -q hazelcast/hazelcast:5.3.8
+          docker pull -q hazelcast/hazelcast:5.7.0
+
+      - name: Build and run all tests
+        run: ./mvnw -B -ntp verify
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
+          retention-days: 7
+
+  docker:
+    name: Container image
+    needs: verify
+    # Pull requests (including those from forks) only run the tests.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Check for Docker Hub credentials
+        id: credentials
+        run: |
+          if [ -n "$DOCKER_USERNAME" ] && [ -n "$DOCKER_PASSWORD" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "image=$DOCKER_USERNAME/hazelcast-mcp-server" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "image=hazelcast-mcp-server" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Image not pushed::The repository secrets DOCKER_USERNAME and DOCKER_PASSWORD are not set. The image is built to verify the Dockerfile, but it is not pushed."
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        if: steps.credentials.outputs.available == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKER_USERNAME }}
+          password: ${{ env.DOCKER_PASSWORD }}
+
+      - name: Compute image tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.credentials.outputs.image }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+
+      - name: Build${{ steps.credentials.outputs.available == 'true' && ' and push' || '' }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ steps.credentials.outputs.available == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
