@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Integration tests for MapTools running against a real Hazelcast cluster.
- * These tests require Docker and are automatically skipped if Docker is unavailable.
+ * These tests require a running Docker daemon (they fail, not skip, without one).
  */
 @Testcontainers
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -94,7 +94,9 @@ class MapToolsIntegrationTest {
 
         assertFalse(result.isError());
         String text = getResultText(result);
-        assertTrue(text.contains("true") || text.contains("exists"));
+        // map_contains_key answers "Key '<k>' EXISTS in map '<m>'" / "... DOES NOT EXIST ..."
+        assertTrue(text.contains("EXISTS"), "Unexpected response: " + text);
+        assertFalse(text.contains("DOES NOT EXIST"), "Unexpected response: " + text);
     }
 
     @Test
