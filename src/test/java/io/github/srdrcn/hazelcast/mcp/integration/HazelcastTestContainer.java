@@ -10,56 +10,56 @@ import org.testcontainers.utility.DockerImageName;
 import java.time.Duration;
 
 /**
- * TestContainers-based Hazelcast server for integration tests.
- * Starts a single-node Hazelcast cluster in Docker.
+ * Testcontainers-based single-member Hazelcast cluster for integration tests.
  *
- * Usage:
- * <pre>
- * &#64;Container
- * static HazelcastTestContainer hazelcast = new HazelcastTestContainer();
- * </pre>
+ * <p>Two member versions are used: the oldest supported line (5.3) and the newest 5.x
+ * Community release. Both images can be overridden with system properties, e.g.
+ * {@code -Dhazelcast.test.legacyImage=hazelcast/hazelcast:5.3.0}.
  */
 public class HazelcastTestContainer extends GenericContainer<HazelcastTestContainer> {
 
-    private static final DockerImageName DEFAULT_IMAGE = DockerImageName.parse("hazelcast/hazelcast:5.5");
-    private static final int HAZELCAST_PORT = 5701;
+    /** Oldest supported member line. */
+    public static final String LEGACY_IMAGE =
+            System.getProperty("hazelcast.test.legacyImage", "hazelcast/hazelcast:5.3.8");
+    /** Newest 5.x Community member. */
+    public static final String CURRENT_IMAGE =
+            System.getProperty("hazelcast.test.currentImage", "hazelcast/hazelcast:5.7.0");
 
-    public HazelcastTestContainer() {
-        this(DEFAULT_IMAGE);
-    }
+    public static final int HAZELCAST_PORT = 5701;
 
-    public HazelcastTestContainer(DockerImageName imageName) {
-        super(imageName);
+    private final String clusterName;
+
+    public HazelcastTestContainer(String image, String clusterName) {
+        super(DockerImageName.parse(image));
+        this.clusterName = clusterName;
         withExposedPorts(HAZELCAST_PORT);
-        withEnv("HZ_CLUSTERNAME", "test-cluster");
-        waitingFor(Wait.forLogMessage(".*Members \\{size:1.*", 1)
-                .withStartupTimeout(Duration.ofSeconds(60)));
+        withEnv("HZ_CLUSTERNAME", clusterName);
+        waitingFor(Wait.forLogMessage(".*is STARTED.*", 1)
+                .withStartupTimeout(Duration.ofSeconds(120)));
     }
 
-    /**
-     * Get the mapped host port for the Hazelcast member.
-     */
+    public String getClusterName() {
+        return clusterName;
+    }
+
+    /** Mapped host port of the member. */
     public int getHazelcastPort() {
         return getMappedPort(HAZELCAST_PORT);
     }
 
-    /**
-     * Get a pre-configured Hazelcast client connected to this container.
-     */
-    public HazelcastInstance createClient() {
-        ClientConfig config = new ClientConfig();
-        config.setClusterName("test-cluster");
-        config.getNetworkConfig().addAddress(getHost() + ":" + getHazelcastPort());
-        config.getConnectionStrategyConfig()
-                .getConnectionRetryConfig()
-                .setClusterConnectTimeoutMillis(10_000);
-        return HazelcastClient.newHazelcastClient(config);
-    }
-
-    /**
-     * Get the member address in host:port format.
-     */
+    /** Member address in host:port format, as seen from the test JVM. */
     public String getMemberAddress() {
         return getHost() + ":" + getHazelcastPort();
+    }
+
+    /** A plain Hazelcast client connected to this container (caller shuts it down). */
+    public HazelcastInstance createClient() {
+        ClientConfig config = new ClientConfig();
+        config.setClusterName(clusterName);
+        config.getNetworkConfig().addAddress(getMemberAddress());
+        config.getConnectionStrategyConfig()
+                .getConnectionRetryConfig()
+                .setClusterConnectTimeoutMillis(20_000);
+        return HazelcastClient.newHazelcastClient(config);
     }
 }

@@ -9,8 +9,6 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import org.junit.jupiter.api.*;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.Map;
@@ -18,30 +16,33 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Integration tests for MapTools running against a real Hazelcast cluster.
+ * Integration tests for MapTools running against a real Hazelcast member.
+ * Subclasses pick the member version; the client jar is always the one from pom.xml.
  * These tests require a running Docker daemon (they fail, not skip, without one).
  */
-@Testcontainers
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-class MapToolsIntegrationTest {
+abstract class AbstractMapToolsIntegrationTest {
 
-    @Container
-    static HazelcastTestContainer hazelcast = new HazelcastTestContainer();
+    private HazelcastInstance client;
+    private MapTools mapTools;
 
-    private static HazelcastInstance client;
-    private static MapTools mapTools;
+    /** The member under test. */
+    protected abstract HazelcastTestContainer cluster();
 
     @BeforeAll
-    static void setUp() {
-        client = hazelcast.createClient();
+    void setUp() {
+        client = cluster().createClient();
         McpServerConfig.AccessConfig accessConfig = new McpServerConfig.AccessConfig();
+        accessConfig.getOperations().setWrite(true);
         accessConfig.getOperations().setClear(true);
         AccessController ac = new AccessController(accessConfig);
         mapTools = new MapTools(client, ac);
+        client.getMap("test-map").clear();
     }
 
     @AfterAll
-    static void tearDown() {
+    void tearDown() {
         if (client != null) {
             client.shutdown();
         }

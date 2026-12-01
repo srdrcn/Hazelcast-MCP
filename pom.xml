@@ -28,7 +28,11 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
         <!-- Dependency versions -->
-        <hazelcast.version>5.6.0</hazelcast.version>
+        <!-- Hazelcast Java client. One client jar talks to every configured cluster (5.3+ members).
+             Default: Community Edition client. The "enterprise" profile below swaps in the
+             Enterprise client jar (needed for cluster TLS, CP/AtomicLong and VectorCollection). -->
+        <hazelcast.version>5.7.0</hazelcast.version>
+        <hazelcast.artifactId>hazelcast</hazelcast.artifactId>
         <mcp-sdk.version>1.0.0</mcp-sdk.version>
         <jackson.version>2.17.2</jackson.version>
         <snakeyaml.version>2.2</snakeyaml.version>
@@ -75,7 +79,7 @@
         <!-- Hazelcast Java Client -->
         <dependency>
             <groupId>com.hazelcast</groupId>
-            <artifactId>hazelcast</artifactId>
+            <artifactId>${hazelcast.artifactId}</artifactId>
             <version>${hazelcast.version}</version>
         </dependency>
 
@@ -159,6 +163,27 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <profiles>
+        <!-- OPTIONAL, UNTESTED: build with the Hazelcast Enterprise client instead of the Community client.
+             Usage: ./mvnw -Penterprise clean package   (override the version with -Dhazelcast.version=5.7.x)
+             The Enterprise client jar is a superset of the Community jar and needs no license key on the
+             client side, but it is only published in Hazelcast's own repository. This profile could not be
+             built or tested when it was added (no access to that repository or to a licensed member). -->
+        <profile>
+            <id>enterprise</id>
+            <properties>
+                <hazelcast.artifactId>hazelcast-enterprise</hazelcast.artifactId>
+            </properties>
+            <repositories>
+                <repository>
+                    <id>hazelcast-enterprise</id>
+                    <url>https://repository.hazelcast.com/release/</url>
+                    <snapshots><enabled>false</enabled></snapshots>
+                </repository>
+            </repositories>
+        </profile>
+    </profiles>
 
     <build>
         <plugins>
