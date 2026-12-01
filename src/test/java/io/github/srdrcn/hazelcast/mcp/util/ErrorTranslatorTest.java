@@ -30,6 +30,32 @@ class ErrorTranslatorTest {
     }
 
     @Test
+    void disabledJetEngineIsExplainedInsteadOfBlamingTheQuery() {
+        // the message Hazelcast 5.3 and 5.7 members return for any SQL statement when Jet is off
+        String result = ErrorTranslator.translate(
+                new RuntimeException("The Jet engine is disabled.\nTo enable the Jet engine on the members, "
+                        + "do one of the following:\n  - Change member config using Java API"),
+                "sql_execute", client);
+
+        assertTrue(result.startsWith("sql_execute: SQL is not available on this cluster"), result);
+        assertTrue(result.contains("Jet engine is disabled"), result);
+        assertTrue(result.contains("cluster administrator"), result);
+        assertFalse(result.contains("Check query syntax"), result);
+    }
+
+    @Test
+    void anUnreachableClusterDoesNotBreakTheTranslation() {
+        String result = ErrorTranslator.translate(
+                new RuntimeException("Map 'missing-map' does not exist"), "map_get",
+                (java.util.function.Supplier<HazelcastInstance>) () -> {
+                    throw new IllegalStateException("cluster is down");
+                });
+
+        assertTrue(result.contains("not found"), result);
+        assertTrue(result.contains("unable to list structures"), result);
+    }
+
+    @Test
     void connectionErrorGivesHelpfulMessage() {
         String result = ErrorTranslator.translate(
                 new RuntimeException("Connection refused"),

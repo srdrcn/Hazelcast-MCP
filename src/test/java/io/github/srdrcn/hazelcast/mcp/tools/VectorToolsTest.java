@@ -60,7 +60,9 @@ class VectorToolsTest {
 
         assertTrue(result.isError());
         String text = ((TextContent) result.content().get(0)).text();
-        assertTrue(text.contains("VectorCollection module is not available"));
+        assertTrue(text.contains("VectorCollection is not available"), text);
+        assertTrue(text.contains("Enterprise"), text);
+        assertFalse(text.contains("5.7"), "the old message wrongly claimed 5.7+/6.0+");
     }
 
     @Test

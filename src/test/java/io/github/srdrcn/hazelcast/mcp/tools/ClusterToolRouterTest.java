@@ -1,12 +1,17 @@
 package io.github.srdrcn.hazelcast.mcp.tools;
 
 import com.hazelcast.core.HazelcastInstance;
+import com.hazelcast.cp.CPSubsystem;
+import com.hazelcast.cp.IAtomicLong;
 import com.hazelcast.map.IMap;
 import io.github.srdrcn.hazelcast.mcp.config.ClusterSettings;
+import io.github.srdrcn.hazelcast.mcp.config.Edition;
+import io.github.srdrcn.hazelcast.mcp.config.McpServerConfig;
 import io.github.srdrcn.hazelcast.mcp.config.Secret;
 import io.github.srdrcn.hazelcast.mcp.config.TlsSettings;
 import io.github.srdrcn.hazelcast.mcp.connection.ClientConfigFactoryTest;
 import io.github.srdrcn.hazelcast.mcp.connection.ClientFactory;
+import io.github.srdrcn.hazelcast.mcp.connection.ClientFeatures;
 import io.github.srdrcn.hazelcast.mcp.connection.ClusterConnectionTest;
 import io.github.srdrcn.hazelcast.mcp.connection.ClusterRegistry;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
@@ -16,6 +21,7 @@ import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,9 +86,100 @@ class ClusterToolRouterTest {
         registry.close();
         List<SyncToolSpecification> triple = routerFor("a", "b", "c");
 
-        assertEquals(57, single.size());
-        assertEquals(57, triple.size());
-        assertEquals(57, triple.stream().map(s -> s.tool().name()).distinct().count());
+        // 57 tools minus AtomicLong (5) and VectorCollection (4), which the Community client cannot serve
+        assertEquals(48, single.size());
+        assertEquals(48, triple.size());
+        assertEquals(48, triple.stream().map(s -> s.tool().name()).distinct().count());
+    }
+
+    // --- capabilities -----------------------------------------------------------------------------
+
+    /** Clusters "ee57" (Enterprise 5.7.0), "ce57" (Community 5.7.0) and "ce53" (Community 5.3.8). */
+    private List<SyncToolSpecification> mixedClusters(ClientFeatures clientFeatures) {
+        ClusterSettings ee57 = new ClusterSettings("ee57", "ee57-name", List.of("a:5701"), Edition.ENTERPRISE,
+                "", Secret.none(), Secret.none(), TlsSettings.disabled(), new McpServerConfig.AccessConfig(),
+                Duration.ofSeconds(4), Duration.ofSeconds(20));
+        ClientFactory factory = config -> {
+            HazelcastInstance client;
+            synchronized (fake) { // connectAll() connects in parallel; the fake's version field is shared
+                fake.memberVersions = new String[]{config.getClusterName().startsWith("ce53") ? "5.3.8" : "5.7.0"};
+                client = fake.create(config);
+            }
+            CPSubsystem cp = mock(CPSubsystem.class);
+            IAtomicLong counter = mock(IAtomicLong.class);
+            when(counter.get()).thenReturn(7L);
+            when(cp.getAtomicLong(anyString())).thenReturn(counter);
+            when(client.getCPSubsystem()).thenReturn(cp);
+            when(client.getMap(anyString())).thenReturn(mock(IMap.class));
+            synchronized (clientsByClusterName) {
+                clientsByClusterName.put(config.getClusterName(), client);
+            }
+            return client;
+        };
+        registry = new ClusterRegistry(List.of(ee57, cluster("ce57"), cluster("ce53")), clientFeatures, factory);
+        registry.connectAll(Duration.ofSeconds(5));
+        return new ClusterToolRouter(registry).getToolSpecifications();
+    }
+
+    @Test
+    void toolsNoClusterCanServeAreNotRegistered() {
+        List<String> names = mixedClusters(ClusterConnectionTest.COMMUNITY).stream().map(s -> s.tool().name()).toList();
+
+        assertEquals(48, names.size());
+        assertTrue(names.stream().noneMatch(n -> n.startsWith("atomic_")), "Community client: no CP");
+        assertTrue(names.stream().noneMatch(n -> n.startsWith("vector_")), "Community client: no vector API");
+        assertTrue(names.contains("map_get") && names.contains("sql_execute") && names.contains("ringbuffer_add"));
+    }
+
+    @Test
+    void toolsAreRegisteredAsSoonAsOneClusterSupportsThem() {
+        List<String> names = mixedClusters(ClusterConnectionTest.ENTERPRISE).stream().map(s -> s.tool().name()).toList();
+
+        assertEquals(57, names.size());
+        assertTrue(names.contains("atomic_get"));
+        assertTrue(names.contains("vector_search"));
+    }
+
+    @Test
+    void anUnsupportedToolCallNamesVersionAndEdition() {
+        List<SyncToolSpecification> specs = mixedClusters(ClusterConnectionTest.ENTERPRISE);
+
+        // AtomicLong: fine on Enterprise 5.7 and on Community 5.3, not on Community 5.7
+        assertFalse(call(specs, "atomic_get", Map.of("cluster", "ee57", "name", "c")).isError());
+        assertFalse(call(specs, "atomic_get", Map.of("cluster", "ce53", "name", "c")).isError());
+        CallToolResult atomicOnCe57 = call(specs, "atomic_get", Map.of("cluster", "ce57", "name", "c"));
+        assertTrue(atomicOnCe57.isError());
+        assertTrue(text(atomicOnCe57).contains("'atomic_get' is not supported on cluster 'ce57'"), text(atomicOnCe57));
+        assertTrue(text(atomicOnCe57).contains("Hazelcast 5.7.0, community edition"), text(atomicOnCe57));
+        assertTrue(text(atomicOnCe57).contains("Enterprise-only"), text(atomicOnCe57));
+        verify(clientsByClusterName.get("ce57-name"), never()).getCPSubsystem();
+
+        // VectorCollection: Enterprise 5.5+ only
+        CallToolResult vectorOnCe53 = call(specs, "vector_get", Map.of("cluster", "ce53", "collectionName", "v", "key", "k"));
+        assertTrue(vectorOnCe53.isError());
+        assertTrue(text(vectorOnCe53).contains("Hazelcast 5.3.8, community edition"), text(vectorOnCe53));
+        assertTrue(text(vectorOnCe53).contains("requires Hazelcast Enterprise 5.5 or newer"), text(vectorOnCe53));
+
+        // core tools are unaffected
+        assertFalse(call(specs, "map_size", Map.of("cluster", "ce57", "mapName", "m")).isError());
+    }
+
+    @Test
+    void capabilityOfAnUnreachableClusterIsDecidedOnFirstSuccessfulConnect() {
+        // "late" is an Enterprise-configured cluster that is down at startup: its version is unknown,
+        // so vector tools are published. Once it connects as 5.3.8, the call is rejected with the facts.
+        ClusterSettings late = new ClusterSettings("late", "late-name", List.of("a:5701"), Edition.ENTERPRISE,
+                "", Secret.none(), Secret.none(), TlsSettings.disabled(), new McpServerConfig.AccessConfig(),
+                Duration.ofSeconds(4), Duration.ofSeconds(20));
+        fake.memberVersions = new String[]{"5.3.8"};
+        registry = new ClusterRegistry(List.of(late), ClusterConnectionTest.ENTERPRISE, fake);
+        List<SyncToolSpecification> specs = new ClusterToolRouter(registry).getToolSpecifications();
+
+        assertTrue(specs.stream().anyMatch(s -> s.tool().name().equals("vector_get")),
+                "published while the version is unknown");
+        CallToolResult result = call(specs, "vector_get", Map.of("collectionName", "v", "key", "k"));
+        assertTrue(result.isError());
+        assertTrue(text(result).contains("Hazelcast 5.3.8, enterprise edition"), text(result));
     }
 
     @Test

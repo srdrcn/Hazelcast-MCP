@@ -6,6 +6,7 @@ import io.github.srdrcn.hazelcast.mcp.connection.ClusterConnection;
 import io.github.srdrcn.hazelcast.mcp.connection.ClusterRegistry;
 import io.github.srdrcn.hazelcast.mcp.prompts.BuiltInPrompts;
 import io.github.srdrcn.hazelcast.mcp.resources.ClusterResources;
+import io.github.srdrcn.hazelcast.mcp.tools.ClusterInfoTools;
 import io.github.srdrcn.hazelcast.mcp.tools.ClusterToolRouter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
@@ -82,29 +83,30 @@ public class HazelcastMcpServer {
         registry.connectAll(warmUp);
         registry.startBackgroundRetry();
 
-        // 2. Tools: every tool exists once and is routed by its 'cluster' argument.
-        List<McpServerFeatures.SyncToolSpecification> allTools =
-                new ArrayList<>(new ClusterToolRouter(registry).getToolSpecifications());
+        // 2. Tools: list_clusters, plus every data-structure tool once, routed by its 'cluster'
+        //    argument. Tools that no configured cluster can support are not registered.
+        List<McpServerFeatures.SyncToolSpecification> allTools = new ArrayList<>();
+        allTools.addAll(new ClusterInfoTools(registry).getToolSpecifications());
+        allTools.addAll(new ClusterToolRouter(registry).getToolSpecifications());
 
-        //    Resources still describe the first configured cluster only.
-        ClusterConnection primary = registry.all().iterator().next();
-        ClusterResources clusterResources = new ClusterResources(primary);
+        ClusterResources clusterResources = new ClusterResources(registry);
+        List<McpServerFeatures.SyncResourceSpecification> allResources =
+                new ArrayList<>(clusterResources.getResourceSpecifications());
+        List<McpServerFeatures.SyncResourceTemplateSpecification> allResourceTemplates =
+                new ArrayList<>(clusterResources.getResourceTemplateSpecifications());
+
         BuiltInPrompts builtInPrompts = new BuiltInPrompts(config.getMcp().getPrompts());
-
-        List<McpServerFeatures.SyncResourceSpecification> allResources = new ArrayList<>();
-        allResources.addAll(clusterResources.getResourceSpecifications());
-
-        List<McpServerFeatures.SyncPromptSpecification> allPrompts = new ArrayList<>();
-        allPrompts.addAll(builtInPrompts.getPromptSpecifications());
+        List<McpServerFeatures.SyncPromptSpecification> allPrompts =
+                new ArrayList<>(builtInPrompts.getPromptSpecifications());
 
         // 3. Transport
         String transport = config.getMcp().getServer().getTransport();
         if ("sse".equalsIgnoreCase(transport) || "http".equalsIgnoreCase(transport)) {
-            startStreamableHttpTransport(allTools, allResources, allPrompts);
+            startStreamableHttpTransport(allTools, allResources, allResourceTemplates, allPrompts);
         } else if ("sse-legacy".equalsIgnoreCase(transport)) {
-            startSseTransport(allTools, allResources, allPrompts);
+            startSseTransport(allTools, allResources, allResourceTemplates, allPrompts);
         } else {
-            startStdioTransport(allTools, allResources, allPrompts);
+            startStdioTransport(allTools, allResources, allResourceTemplates, allPrompts);
         }
 
         logger.info("Hazelcast MCP Server started successfully");
@@ -119,7 +121,7 @@ public class HazelcastMcpServer {
                     config.getMcp().getServer().getHttp().getPort());
         }
         logger.info("  Tools registered: {}", allTools.size());
-        logger.info("  Resources registered: {}", allResources.size());
+        logger.info("  Resources registered: {} (+ {} templates)", allResources.size(), allResourceTemplates.size());
         logger.info("  Prompts registered: {}", allPrompts.size());
         for (ClusterConnection connection : registry.all()) {
             logger.info("  Cluster '{}' ({}): {}{}", connection.id(), connection.settings().clusterName(),
@@ -144,6 +146,7 @@ public class HazelcastMcpServer {
     private void startStdioTransport(
             List<McpServerFeatures.SyncToolSpecification> tools,
             List<McpServerFeatures.SyncResourceSpecification> resources,
+            List<McpServerFeatures.SyncResourceTemplateSpecification> resourceTemplates,
             List<McpServerFeatures.SyncPromptSpecification> prompts) {
 
         StdioServerTransportProvider transportProvider = new StdioServerTransportProvider(new JacksonMcpJsonMapper(new ObjectMapper()));
@@ -159,6 +162,7 @@ public class HazelcastMcpServer {
                         .build())
                 .tools(tools)
                 .resources(resources)
+                .resourceTemplates(resourceTemplates)
                 .prompts(prompts)
                 .build();
     }
@@ -170,6 +174,7 @@ public class HazelcastMcpServer {
     private void startStreamableHttpTransport(
             List<McpServerFeatures.SyncToolSpecification> tools,
             List<McpServerFeatures.SyncResourceSpecification> resources,
+            List<McpServerFeatures.SyncResourceTemplateSpecification> resourceTemplates,
             List<McpServerFeatures.SyncPromptSpecification> prompts) throws Exception {
 
         int port = config.getMcp().getServer().getHttp().getPort();
@@ -194,6 +199,7 @@ public class HazelcastMcpServer {
                         .build())
                 .tools(tools)
                 .resources(resources)
+                .resourceTemplates(resourceTemplates)
                 .prompts(prompts)
                 .build();
 
@@ -216,6 +222,7 @@ public class HazelcastMcpServer {
     private void startSseTransport(
             List<McpServerFeatures.SyncToolSpecification> tools,
             List<McpServerFeatures.SyncResourceSpecification> resources,
+            List<McpServerFeatures.SyncResourceTemplateSpecification> resourceTemplates,
             List<McpServerFeatures.SyncPromptSpecification> prompts) throws Exception {
 
         int port = config.getMcp().getServer().getHttp().getPort();
@@ -240,6 +247,7 @@ public class HazelcastMcpServer {
                         .build())
                 .tools(tools)
                 .resources(resources)
+                .resourceTemplates(resourceTemplates)
                 .prompts(prompts)
                 .build();
 

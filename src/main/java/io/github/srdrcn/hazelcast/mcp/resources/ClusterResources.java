@@ -4,121 +4,164 @@ import com.hazelcast.cluster.Member;
 import com.hazelcast.core.DistributedObject;
 import com.hazelcast.core.HazelcastInstance;
 import com.hazelcast.map.IMap;
+import io.github.srdrcn.hazelcast.mcp.capability.Capability;
+import io.github.srdrcn.hazelcast.mcp.capability.CapabilityRules;
+import io.github.srdrcn.hazelcast.mcp.capability.ClusterDescriber;
+import io.github.srdrcn.hazelcast.mcp.capability.Support;
 import io.github.srdrcn.hazelcast.mcp.connection.ClusterConnection;
+import io.github.srdrcn.hazelcast.mcp.connection.ClusterRegistry;
 import io.github.srdrcn.hazelcast.mcp.serialization.JsonSerializer;
-import io.modelcontextprotocol.spec.McpSchema;
-import io.modelcontextprotocol.spec.McpSchema.Resource;
+import io.modelcontextprotocol.server.McpServerFeatures.SyncResourceSpecification;
+import io.modelcontextprotocol.server.McpServerFeatures.SyncResourceTemplateSpecification;
 import io.modelcontextprotocol.spec.McpSchema.ReadResourceResult;
-import io.modelcontextprotocol.spec.McpSchema.ResourceContents;
+import io.modelcontextprotocol.spec.McpSchema.Resource;
+import io.modelcontextprotocol.spec.McpSchema.ResourceTemplate;
 import io.modelcontextprotocol.spec.McpSchema.TextResourceContents;
-import io.modelcontextprotocol.server.McpServerFeatures;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-import java.util.*;
-import java.util.stream.Collectors;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
- * MCP Resource implementations for Hazelcast cluster discovery (P0-4).
- * Provides read-only contextual information about the cluster and data structures.
+ * MCP resources: read-only context about the configured clusters (P0-4).
+ *
+ * <p>Every resource names its cluster in the URI:
+ * <ul>
+ *   <li>{@code hazelcast://clusters} — all clusters with status, version, edition and capabilities</li>
+ *   <li>{@code hazelcast://{cluster}/cluster/info} — members and capabilities of one cluster</li>
+ *   <li>{@code hazelcast://{cluster}/cluster/health} — connection state and latency</li>
+ *   <li>{@code hazelcast://{cluster}/structures/list} — distributed objects of one cluster</li>
+ *   <li>{@code hazelcast://{cluster}/map/{name}/info} — one map (template)</li>
+ *   <li>{@code hazelcast://{cluster}/vector/{name}/info} — one vector collection (template)</li>
+ * </ul>
+ * A resource never fails the read: problems are reported inside the JSON document.
  */
 public class ClusterResources {
 
-    private static final Logger logger = LoggerFactory.getLogger(ClusterResources.class);
+    public static final String SCHEME = "hazelcast://";
+    public static final String CLUSTERS_URI = SCHEME + "clusters";
+    private static final String JSON = "application/json";
 
-    private final ClusterConnection connection;
+    private final ClusterRegistry registry;
 
-    public ClusterResources(ClusterConnection connection) {
-        this.connection = connection;
+    public ClusterResources(ClusterRegistry registry) {
+        this.registry = registry;
     }
 
-    public List<McpServerFeatures.SyncResourceSpecification> getResourceSpecifications() {
-        return List.of(
-                clusterInfo(),
-                clusterHealth(),
-                structuresList(),
-                mapInfo(),
-                vectorInfo()
-        );
+    /** The cluster index plus the three fixed resources of each configured cluster. */
+    public List<SyncResourceSpecification> getResourceSpecifications() {
+        List<SyncResourceSpecification> specs = new ArrayList<>();
+        specs.add(clusters());
+        for (ClusterConnection connection : registry.all()) {
+            specs.add(clusterInfo(connection));
+            specs.add(clusterHealth(connection));
+            specs.add(structuresList(connection));
+        }
+        return specs;
     }
 
-    /**
-     * hazelcast://cluster/info — Cluster name, version, member list, connection state.
-     */
-    private McpServerFeatures.SyncResourceSpecification clusterInfo() {
-        return new McpServerFeatures.SyncResourceSpecification(
-                new Resource("hazelcast://cluster/info", "Cluster Info",
-                        "Hazelcast cluster name, version, member count, and connection state",
-                        "application/json", null, null, null, null),
+    /** Resources that take a structure name. */
+    public List<SyncResourceTemplateSpecification> getResourceTemplateSpecifications() {
+        return List.of(mapInfo(), vectorInfo());
+    }
+
+    public static String clusterInfoUri(String clusterId) {
+        return SCHEME + clusterId + "/cluster/info";
+    }
+
+    public static String clusterHealthUri(String clusterId) {
+        return SCHEME + clusterId + "/cluster/health";
+    }
+
+    public static String structuresListUri(String clusterId) {
+        return SCHEME + clusterId + "/structures/list";
+    }
+
+    // --- hazelcast://clusters ---
+
+    private SyncResourceSpecification clusters() {
+        return new SyncResourceSpecification(
+                new Resource(CLUSTERS_URI, "Clusters",
+                        "All configured Hazelcast clusters: id, cluster name, connection status, version, "
+                                + "edition, member count and capabilities",
+                        JSON, null, null, null, null),
+                (exchange, request) -> json(CLUSTERS_URI, ClusterDescriber.describeAll(registry)));
+    }
+
+    // --- hazelcast://{cluster}/cluster/info ---
+
+    private SyncResourceSpecification clusterInfo(ClusterConnection connection) {
+        String uri = clusterInfoUri(connection.id());
+        return new SyncResourceSpecification(
+                new Resource(uri, "Cluster Info (" + connection.id() + ")",
+                        "Cluster '" + connection.id() + "': cluster name, version, edition, members, "
+                                + "connection state and capabilities",
+                        JSON, null, null, null, null),
                 (exchange, request) -> {
+                    Map<String, Object> info = ClusterDescriber.describe(connection, registry.clientFeatures());
                     try {
-                        HazelcastInstance client = connection.getClient();
-                        Set<Member> members = client.getCluster().getMembers();
-
-                        Map<String, Object> info = new LinkedHashMap<>();
-                        info.put("clusterName", connection.settings().clusterName());
-                        info.put("memberCount", members.size());
-                        info.put("members", members.stream()
-                                .map(m -> Map.of(
-                                        "address", m.getAddress().toString(),
-                                        "uuid", m.getUuid().toString(),
-                                        "liteMember", m.isLiteMember()
-                                ))
-                                .collect(Collectors.toList()));
-                        info.put("connected", true);
-
-                        String json = JsonSerializer.toJsonString(info);
-                        return new ReadResourceResult(List.of(
-                                new TextResourceContents("hazelcast://cluster/info", "application/json", json)));
+                        if (connection.isConnected()) {
+                            Set<Member> members = connection.getClient().getCluster().getMembers();
+                            List<Map<String, Object>> memberList = new ArrayList<>();
+                            for (Member m : members) {
+                                Map<String, Object> member = new LinkedHashMap<>();
+                                member.put("address", m.getAddress().toString());
+                                member.put("uuid", m.getUuid().toString());
+                                member.put("liteMember", m.isLiteMember());
+                                member.put("version", String.valueOf(m.getVersion()));
+                                memberList.add(member);
+                            }
+                            info.put("members", memberList);
+                        }
                     } catch (Exception e) {
-                        String error = "{\"connected\":false,\"error\":\"" + escapeJson(e.getMessage()) + "\"}";
-                        return new ReadResourceResult(List.of(
-                                new TextResourceContents("hazelcast://cluster/info", "application/json", error)));
+                        info.put("membersError", message(e));
                     }
-                }
-        );
+                    return json(uri, info);
+                });
     }
 
-    /**
-     * hazelcast://cluster/health — Health check: connected/disconnected, latency.
-     */
-    private McpServerFeatures.SyncResourceSpecification clusterHealth() {
-        return new McpServerFeatures.SyncResourceSpecification(
-                new Resource("hazelcast://cluster/health", "Cluster Health",
-                        "Health check showing connection status, member count, and response latency",
-                        "application/json", null, null, null, null),
+    // --- hazelcast://{cluster}/cluster/health ---
+
+    private SyncResourceSpecification clusterHealth(ClusterConnection connection) {
+        String uri = clusterHealthUri(connection.id());
+        return new SyncResourceSpecification(
+                new Resource(uri, "Cluster Health (" + connection.id() + ")",
+                        "Cluster '" + connection.id() + "': connection status, member count and response latency",
+                        JSON, null, null, null, null),
                 (exchange, request) -> {
-                    try {
-                        long start = System.nanoTime();
-                        boolean connected = connection.isConnected();
-                        int memberCount = connection.memberCount();
-                        long latencyMs = connected ? (System.nanoTime() - start) / 1_000_000 : -1;
-                        Map<String, Object> result = new LinkedHashMap<>();
-                        result.put("status", connection.state().name());
-                        result.put("connected", connected);
-                        result.put("memberCount", memberCount);
-                        result.put("latencyMs", latencyMs);
+                    long start = System.nanoTime();
+                    boolean connected = connection.isConnected();
+                    int memberCount = connection.memberCount();
+                    long latencyMs = connected ? (System.nanoTime() - start) / 1_000_000 : -1;
 
-                        String json = JsonSerializer.toJsonString(result);
-                        return new ReadResourceResult(List.of(
-                                new TextResourceContents("hazelcast://cluster/health", "application/json", json)));
-                    } catch (Exception e) {
-                        String error = "{\"status\":\"ERROR\",\"connected\":false,\"error\":\"" + escapeJson(e.getMessage()) + "\"}";
-                        return new ReadResourceResult(List.of(
-                                new TextResourceContents("hazelcast://cluster/health", "application/json", error)));
+                    Map<String, Object> result = new LinkedHashMap<>();
+                    result.put("cluster", connection.id());
+                    result.put("status", connection.state().name());
+                    result.put("connected", connected);
+                    result.put("memberCount", memberCount);
+                    result.put("latencyMs", latencyMs);
+                    if (!connected && connection.lastError() != null) {
+                        result.put("error", connection.lastError());
                     }
-                }
-        );
+                    return json(uri, result);
+                });
     }
 
-    /**
-     * hazelcast://structures/list — All distributed objects with type and size.
-     */
-    private McpServerFeatures.SyncResourceSpecification structuresList() {
-        return new McpServerFeatures.SyncResourceSpecification(
-                new Resource("hazelcast://structures/list", "Data Structures",
-                        "List of all distributed objects in the cluster (maps, queues, topics, etc.) with type and size",
-                        "application/json", null, null, null, null),
+    // --- hazelcast://{cluster}/structures/list ---
+
+    private SyncResourceSpecification structuresList(ClusterConnection connection) {
+        String uri = structuresListUri(connection.id());
+        return new SyncResourceSpecification(
+                new Resource(uri, "Data Structures (" + connection.id() + ")",
+                        "Cluster '" + connection.id() + "': all distributed objects (maps, queues, topics, etc.) "
+                                + "with type and size",
+                        JSON, null, null, null, null),
                 (exchange, request) -> {
                     try {
                         HazelcastInstance client = connection.getClient();
@@ -130,8 +173,6 @@ public class ClusterResources {
                             entry.put("name", obj.getName());
                             entry.put("serviceName", obj.getServiceName());
                             entry.put("type", getSimpleType(obj.getServiceName()));
-
-                            // Add size for maps
                             if (obj instanceof IMap<?, ?> map) {
                                 try {
                                     entry.put("size", map.size());
@@ -139,49 +180,45 @@ public class ClusterResources {
                                     entry.put("size", "unknown");
                                 }
                             }
-
                             structures.add(entry);
                         }
-
-                        // Sort by type then name
                         structures.sort(Comparator.comparing((Map<String, Object> m) -> (String) m.get("type"))
                                 .thenComparing(m -> (String) m.get("name")));
 
                         Map<String, Object> result = new LinkedHashMap<>();
+                        result.put("cluster", connection.id());
                         result.put("totalStructures", structures.size());
                         result.put("structures", structures);
-
-                        String json = JsonSerializer.toJsonString(result);
-                        return new ReadResourceResult(List.of(
-                                new TextResourceContents("hazelcast://structures/list", "application/json", json)));
+                        return json(uri, result);
                     } catch (Exception e) {
-                        String error = "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}";
-                        return new ReadResourceResult(List.of(
-                                new TextResourceContents("hazelcast://structures/list", "application/json", error)));
+                        return json(uri, error(connection.id(), e));
                     }
-                }
-        );
+                });
     }
 
-    /**
-     * hazelcast://map/{name}/info — Map configuration, entry count, memory usage, Near Cache stats.
-     * Uses a URI template so MCP clients can request info for any map by name.
-     */
-    private McpServerFeatures.SyncResourceSpecification mapInfo() {
-        return new McpServerFeatures.SyncResourceSpecification(
-                new Resource("hazelcast://map/{name}/info", "Map Info",
-                        "Detailed information about a specific IMap: entry count, configuration, and Near Cache stats. "
-                                + "Replace {name} with the map name, e.g. hazelcast://map/session-cache/info",
-                        "application/json", null, null, null, null),
+    // --- hazelcast://{cluster}/map/{name}/info ---
+
+    private SyncResourceTemplateSpecification mapInfo() {
+        return new SyncResourceTemplateSpecification(
+                new ResourceTemplate(SCHEME + "{cluster}/map/{name}/info", "Map Info", null,
+                        "Detailed information about one IMap: entry count and local statistics. {cluster} is a "
+                                + "cluster id (" + String.join(", ", registry.ids()) + "), {name} the map name, "
+                                + "e.g. " + SCHEME + registry.ids().get(0) + "/map/session-cache/info",
+                        JSON, null),
                 (exchange, request) -> {
+                    String uri = request.uri();
                     try {
-                        String uri = request.uri();
-                        String mapName = extractMapName(uri);
-                        HazelcastInstance client = connection.getClient();
-                        IMap<Object, Object> map = client.getMap(mapName);
+                        StructureUri parsed = StructureUri.parse(uri, "map");
+                        ClusterConnection connection = registry.resolve(parsed.cluster());
+                        if (!connection.accessController().isMapAccessible(parsed.name())) {
+                            return json(uri, Map.of("cluster", connection.id(), "name", parsed.name(),
+                                    "error", connection.accessController().getDenialMessage("get", parsed.name())));
+                        }
+                        IMap<Object, Object> map = connection.getClient().getMap(parsed.name());
 
                         Map<String, Object> info = new LinkedHashMap<>();
-                        info.put("name", mapName);
+                        info.put("cluster", connection.id());
+                        info.put("name", parsed.name());
                         info.put("entryCount", map.size());
                         info.put("type", "IMap");
 
@@ -200,7 +237,6 @@ public class ClusterResources {
                             statsMap.put("getOperationCount", stats.getGetOperationCount());
                             statsMap.put("removeOperationCount", stats.getRemoveOperationCount());
 
-                            // Near Cache stats
                             var nearCacheStats = stats.getNearCacheStats();
                             if (nearCacheStats != null) {
                                 Map<String, Object> ncStats = new LinkedHashMap<>();
@@ -214,97 +250,94 @@ public class ClusterResources {
                                 ncStats.put("hitRatio", Math.round(hitRatio * 10000.0) / 100.0);
                                 statsMap.put("nearCache", ncStats);
                             }
-
                             info.put("localStats", statsMap);
                         } catch (Exception e) {
                             info.put("localStats", "unavailable (client-side stats may not be enabled)");
                         }
-
-                        String json = JsonSerializer.toJsonString(info);
-                        return new ReadResourceResult(List.of(
-                                new TextResourceContents(uri, "application/json", json)));
+                        return json(uri, info);
                     } catch (Exception e) {
-                        String error = "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}";
-                        return new ReadResourceResult(List.of(
-                                new TextResourceContents(request.uri(), "application/json", error)));
+                        return json(uri, error(null, e));
                     }
-                }
-        );
+                });
     }
 
-    /**
-     * hazelcast://vector/{name}/info — VectorCollection index config, document count, dimensions.
-     */
-    private McpServerFeatures.SyncResourceSpecification vectorInfo() {
-        return new McpServerFeatures.SyncResourceSpecification(
-                new Resource("hazelcast://vector/{name}/info", "VectorCollection Info",
-                        "Information about a VectorCollection: index configuration, document count, dimensions. "
-                                + "Replace {name} with the collection name.",
-                        "application/json", null, null, null, null),
+    // --- hazelcast://{cluster}/vector/{name}/info ---
+
+    private SyncResourceTemplateSpecification vectorInfo() {
+        return new SyncResourceTemplateSpecification(
+                new ResourceTemplate(SCHEME + "{cluster}/vector/{name}/info", "VectorCollection Info", null,
+                        "Whether VectorCollection can be used on a cluster for the named collection. "
+                                + "{cluster} is a cluster id, {name} the collection name.",
+                        JSON, null),
                 (exchange, request) -> {
+                    String uri = request.uri();
                     try {
-                        String uri = request.uri();
-                        String collectionName = extractVectorName(uri);
+                        StructureUri parsed = StructureUri.parse(uri, "vector");
+                        ClusterConnection connection = registry.resolve(parsed.cluster());
+                        Support support = CapabilityRules.evaluate(
+                                Capability.VECTOR_COLLECTION, connection, registry.clientFeatures());
 
-                        // Check if VectorCollection module is available
-                        try {
-                            Class.forName("com.hazelcast.vector.VectorCollection");
-                        } catch (ClassNotFoundException e) {
-                            String msg = JsonSerializer.toJsonString(Map.of(
-                                    "name", collectionName,
-                                    "available", false,
-                                    "message", "VectorCollection module not available. Requires Hazelcast 5.7+ with hazelcast-vector module."
-                            ));
-                            return new ReadResourceResult(List.of(
-                                    new TextResourceContents(uri, "application/json", msg)));
-                        }
-
-                        // Placeholder — will be filled in when VectorCollection API is available
-                        String msg = JsonSerializer.toJsonString(Map.of(
-                                "name", collectionName,
-                                "available", true,
-                                "message", "VectorCollection details require Hazelcast 5.7+ runtime. Module detected on classpath."
-                        ));
-                        return new ReadResourceResult(List.of(
-                                new TextResourceContents(uri, "application/json", msg)));
+                        Map<String, Object> info = new LinkedHashMap<>();
+                        info.put("cluster", connection.id());
+                        info.put("name", parsed.name());
+                        info.put("available", support.isSupported());
+                        info.put("message", support.isSupported()
+                                ? "VectorCollection is supported on this cluster. Collection details are not "
+                                        + "exposed as a resource; use the vector_* tools."
+                                : "VectorCollection is not available on this cluster: " + support.reason());
+                        return json(uri, info);
                     } catch (Exception e) {
-                        String error = "{\"error\":\"" + escapeJson(e.getMessage()) + "\"}";
-                        return new ReadResourceResult(List.of(
-                                new TextResourceContents(request.uri(), "application/json", error)));
+                        return json(uri, error(null, e));
                     }
-                }
-        );
+                });
     }
 
-    /**
-     * Extract map name from URI like "hazelcast://map/session-cache/info"
-     */
-    private static String extractMapName(String uri) {
-        // hazelcast://map/{name}/info
-        String prefix = "hazelcast://map/";
-        String suffix = "/info";
-        if (uri.startsWith(prefix) && uri.endsWith(suffix)) {
-            return uri.substring(prefix.length(), uri.length() - suffix.length());
+    /** A {@code hazelcast://{cluster}/{kind}/{name}/info} URI split into its parts. */
+    record StructureUri(String cluster, String name) {
+
+        static StructureUri parse(String uri, String kind) {
+            String suffix = "/info";
+            if (uri == null || !uri.startsWith(SCHEME) || !uri.endsWith(suffix)) {
+                throw new IllegalArgumentException("Expected a URI of the form "
+                        + SCHEME + "{cluster}/" + kind + "/{name}/info");
+            }
+            String rest = uri.substring(SCHEME.length(), uri.length() - suffix.length());
+            String marker = "/" + kind + "/";
+            int at = rest.indexOf(marker);
+            if (at <= 0 || at + marker.length() >= rest.length()) {
+                throw new IllegalArgumentException("Expected a URI of the form "
+                        + SCHEME + "{cluster}/" + kind + "/{name}/info");
+            }
+            return new StructureUri(decode(rest.substring(0, at)), decode(rest.substring(at + marker.length())));
         }
-        // Fallback: try to get the template parameter
-        return uri.replace("hazelcast://map/", "").replace("/info", "");
-    }
 
-    /**
-     * Extract vector collection name from URI like "hazelcast://vector/my-collection/info"
-     */
-    private static String extractVectorName(String uri) {
-        String prefix = "hazelcast://vector/";
-        String suffix = "/info";
-        if (uri.startsWith(prefix) && uri.endsWith(suffix)) {
-            return uri.substring(prefix.length(), uri.length() - suffix.length());
+        private static String decode(String value) {
+            // percent-decoding only: '+' is a legal character in a structure name, not a space
+            return URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8);
         }
-        return uri.replace("hazelcast://vector/", "").replace("/info", "");
     }
 
-    private static String escapeJson(String s) {
-        if (s == null) return "null";
-        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
+    private static Map<String, Object> error(String clusterId, Exception e) {
+        Map<String, Object> error = new LinkedHashMap<>();
+        if (clusterId != null) {
+            error.put("cluster", clusterId);
+        }
+        error.put("error", message(e));
+        return error;
+    }
+
+    private static String message(Exception e) {
+        return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+    }
+
+    private static ReadResourceResult json(String uri, Object body) {
+        String text;
+        try {
+            text = JsonSerializer.toJsonString(body);
+        } catch (Exception e) {
+            text = "{\"error\":\"could not serialize the resource\"}";
+        }
+        return new ReadResourceResult(List.of(new TextResourceContents(uri, JSON, text)));
     }
 
     private static String getSimpleType(String serviceName) {

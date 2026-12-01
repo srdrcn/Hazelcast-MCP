@@ -13,17 +13,25 @@ import io.modelcontextprotocol.server.McpServerFeatures;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.*;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
 import java.util.function.Supplier;
 
 /**
  * MCP Tool implementations for Hazelcast VectorCollection operations (P0-3).
  * Covers: vector_search, vector_put, vector_get, vector_delete.
  *
- * Uses reflection to call VectorCollection API at runtime so the server compiles
- * against Hazelcast 5.5 but works with VectorCollection when available (5.7+/6.0+).
- * Gracefully degrades with clear error messages if the module is not present.
+ * <p>VectorCollection is a Hazelcast Enterprise feature (5.5+) and its entry point,
+ * {@code com.hazelcast.vector.VectorCollection}, only exists in the Enterprise client jar. The API
+ * is therefore called through reflection, so that the server also builds and runs with the
+ * Community client; in that case the tools report that the feature is unavailable.
+ *
+ * <p>NOTE: the reflective calls are written against the public API types that also ship in the
+ * Community jar (SearchOptions, SearchOptionsBuilder, VectorValues, VectorDocument, SearchResult).
+ * The calls on VectorCollection itself could not be exercised without an Enterprise cluster.
  */
 public class VectorTools {
 
@@ -102,7 +110,7 @@ public class VectorTools {
                     try {
                         return doVectorSearch(collectionName, args);
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "vector_search", clientSupplier));
+                        return errorResult(ErrorTranslator.translate(unwrap(e), "vector_search", clientSupplier));
                     }
                 }
         );
@@ -139,7 +147,7 @@ public class VectorTools {
                     try {
                         return doVectorPut(args);
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "vector_put", clientSupplier));
+                        return errorResult(ErrorTranslator.translate(unwrap(e), "vector_put", clientSupplier));
                     }
                 }
         );
@@ -166,7 +174,7 @@ public class VectorTools {
                     try {
                         return doVectorGet(args);
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "vector_get", clientSupplier));
+                        return errorResult(ErrorTranslator.translate(unwrap(e), "vector_get", clientSupplier));
                     }
                 }
         );
@@ -196,7 +204,7 @@ public class VectorTools {
                     try {
                         return doVectorDelete(args);
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "vector_delete", clientSupplier));
+                        return errorResult(ErrorTranslator.translate(unwrap(e), "vector_delete", clientSupplier));
                     }
                 }
         );
@@ -219,7 +227,7 @@ public class VectorTools {
 
         // Build SearchOptions via reflection
         // SearchOptions.builder().limit(topK).includeValue().build()
-        Class<?> searchOptionsBuilderClass = Class.forName("com.hazelcast.vector.SearchOptions$Builder");
+        Class<?> searchOptionsBuilderClass = Class.forName("com.hazelcast.vector.SearchOptionsBuilder");
         Method builderMethod = searchOptionsClass.getMethod("builder");
         Object builder = builderMethod.invoke(null);
         Method limitMethod = searchOptionsBuilderClass.getMethod("limit", int.class);
@@ -245,33 +253,27 @@ public class VectorTools {
         Object vectorValues = ofMethod.invoke(null, vector);
 
         // collection.searchAsync(vectorValues, searchOptions).toCompletableFuture().get()
-        Method searchMethod = collection.getClass().getMethod("searchAsync", vectorValuesClass, searchOptionsClass);
-        Object searchStage = searchMethod.invoke(collection, vectorValues, searchOptions);
-        Method toCompletableFuture = searchStage.getClass().getMethod("toCompletableFuture");
-        Object future = toCompletableFuture.invoke(searchStage);
-        Method getMethod = future.getClass().getMethod("get");
-        Object searchResults = getMethod.invoke(future);
+        // Methods are looked up on the public API interfaces, not on the (possibly non-public)
+        // implementation classes of the returned objects.
+        Method searchMethod = vectorCollectionClass.getMethod("searchAsync", vectorValuesClass, searchOptionsClass);
+        Object searchResults = await(searchMethod.invoke(collection, vectorValues, searchOptions));
 
         // Convert results to JSON
         List<Map<String, Object>> resultList = new ArrayList<>();
-        if (searchResults instanceof Iterable<?> iterable) {
-            for (Object result : iterable) {
-                Map<String, Object> entry = new LinkedHashMap<>();
-                try {
-                    Method getKey = result.getClass().getMethod("getKey");
-                    entry.put("key", String.valueOf(getKey.invoke(result)));
-                } catch (Exception ignored) {}
-                try {
-                    Method getScore = result.getClass().getMethod("getScore");
-                    entry.put("score", getScore.invoke(result));
-                } catch (Exception ignored) {}
-                try {
-                    Method getValue = result.getClass().getMethod("getValue");
-                    Object val = getValue.invoke(result);
-                    entry.put("value", JsonSerializer.toJson(val));
-                } catch (Exception ignored) {}
-                resultList.add(entry);
-            }
+        Iterator<?> results = iterate(searchResults);
+        while (results != null && results.hasNext()) {
+            Object result = results.next();
+            Map<String, Object> entry = new LinkedHashMap<>();
+            try {
+                entry.put("key", String.valueOf(searchResultClass.getMethod("getKey").invoke(result)));
+            } catch (Exception ignored) {}
+            try {
+                entry.put("score", searchResultClass.getMethod("getScore").invoke(result));
+            } catch (Exception ignored) {}
+            try {
+                entry.put("value", JsonSerializer.toJson(searchResultClass.getMethod("getValue").invoke(result)));
+            } catch (Exception ignored) {}
+            resultList.add(entry);
         }
 
         Map<String, Object> response = new LinkedHashMap<>();
@@ -307,11 +309,8 @@ public class VectorTools {
         Object doc = docOfMethod.invoke(null, JsonSerializer.toHazelcastJson(value), vectorValues);
 
         // collection.putAsync(key, doc).toCompletableFuture().get()
-        Method putMethod = collection.getClass().getMethod("putAsync", Object.class, vectorDocumentClass);
-        Object stage = putMethod.invoke(collection, key, doc);
-        Method toCompletableFuture = stage.getClass().getMethod("toCompletableFuture");
-        Object future = toCompletableFuture.invoke(stage);
-        future.getClass().getMethod("get").invoke(future);
+        Method putMethod = vectorCollectionClass.getMethod("putAsync", Object.class, vectorDocumentClass);
+        await(putMethod.invoke(collection, key, doc));
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("status", "ok");
@@ -331,11 +330,8 @@ public class VectorTools {
         Object collection = getVectorCollection(collectionName);
 
         // collection.getAsync(key).toCompletableFuture().get()
-        Method getMethod = collection.getClass().getMethod("getAsync", Object.class);
-        Object stage = getMethod.invoke(collection, key);
-        Method toCompletableFuture = stage.getClass().getMethod("toCompletableFuture");
-        Object future = toCompletableFuture.invoke(stage);
-        Object doc = future.getClass().getMethod("get").invoke(future);
+        Method getMethod = vectorCollectionClass.getMethod("getAsync", Object.class);
+        Object doc = await(getMethod.invoke(collection, key));
 
         if (doc == null) {
             return textResult("{\"found\":false,\"key\":\"" + key + "\",\"collection\":\"" + collectionName + "\"}");
@@ -348,7 +344,7 @@ public class VectorTools {
 
         // Extract value from VectorDocument
         try {
-            Method getValue = doc.getClass().getMethod("getValue");
+            Method getValue = vectorDocumentClass.getMethod("getValue");
             response.put("value", JsonSerializer.toJson(getValue.invoke(doc)));
         } catch (Exception ignored) {}
 
@@ -365,11 +361,8 @@ public class VectorTools {
         Object collection = getVectorCollection(collectionName);
 
         // collection.deleteAsync(key).toCompletableFuture().get()
-        Method deleteMethod = collection.getClass().getMethod("deleteAsync", Object.class);
-        Object stage = deleteMethod.invoke(collection, key);
-        Method toCompletableFuture = stage.getClass().getMethod("toCompletableFuture");
-        Object future = toCompletableFuture.invoke(stage);
-        future.getClass().getMethod("get").invoke(future);
+        Method deleteMethod = vectorCollectionClass.getMethod("deleteAsync", Object.class);
+        await(deleteMethod.invoke(collection, key));
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("status", "deleted");
@@ -401,13 +394,44 @@ public class VectorTools {
             vectorValuesClass = Class.forName("com.hazelcast.vector.VectorValues");
             searchOptionsClass = Class.forName("com.hazelcast.vector.SearchOptions");
             searchResultClass = Class.forName("com.hazelcast.vector.SearchResult");
-            logger.info("VectorCollection module detected on classpath — vector tools fully operational");
+            logger.debug("VectorCollection API detected on the classpath");
             return true;
         } catch (ClassNotFoundException e) {
-            logger.info("VectorCollection module not found on classpath. Vector tools will return informational messages. "
-                    + "To enable vector operations, add hazelcast-vector dependency (Hazelcast 5.7+/6.0+).");
+            logger.debug("VectorCollection API not on the classpath (it ships with the Hazelcast Enterprise client)");
             return false;
         }
+    }
+
+    /** Wait for the CompletionStage the async VectorCollection API returns. */
+    private static Object await(Object stage) throws Exception {
+        return ((CompletionStage<?>) stage).toCompletableFuture().get();
+    }
+
+    /** SearchResults is iterated directly if it is Iterable, otherwise through its results() iterator. */
+    private static Iterator<?> iterate(Object searchResults) {
+        if (searchResults instanceof Iterable<?> iterable) {
+            return iterable.iterator();
+        }
+        if (searchResults instanceof Iterator<?> iterator) {
+            return iterator;
+        }
+        try {
+            Class<?> searchResultsClass = Class.forName("com.hazelcast.vector.SearchResults");
+            Object results = searchResultsClass.getMethod("results").invoke(searchResults);
+            return results instanceof Iterator<?> iterator ? iterator : null;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Reflection wraps the real failure; report that one instead of "InvocationTargetException". */
+    private static Exception unwrap(Exception e) {
+        Throwable cause = e;
+        while ((cause instanceof InvocationTargetException || cause instanceof ExecutionException)
+                && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return cause instanceof Exception exception ? exception : e;
     }
 
     private static float[] toFloatArray(List<Number> numbers) {
@@ -427,8 +451,8 @@ public class VectorTools {
     }
 
     private static CallToolResult unavailableResult() {
-        return errorResult("VectorCollection module is not available in this Hazelcast version. "
-                + "Vector operations require Hazelcast 5.7+/6.0+ with the hazelcast-vector module on the classpath. "
-                + "Add the dependency and restart the server to enable vector search, put, get, and delete operations.");
+        return errorResult("VectorCollection is not available: its API is not on the classpath. "
+                + "VectorCollection is a Hazelcast Enterprise feature (5.5+) and needs the Hazelcast "
+                + "Enterprise client jar; this server was built with a client that does not contain it.");
     }
 }

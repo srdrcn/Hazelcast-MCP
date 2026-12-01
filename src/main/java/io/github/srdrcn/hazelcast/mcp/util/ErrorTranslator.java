@@ -42,6 +42,14 @@ public class ErrorTranslator {
                     + "Check that the cluster is running and the connection configuration is correct.", context);
         }
 
+        // SQL runs on the Jet engine; members can have it switched off
+        if (message.contains("Jet engine is disabled")) {
+            return String.format("%s: SQL is not available on this cluster because the Jet engine is disabled "
+                    + "on its members. Hazelcast SQL runs on the Jet engine, so a cluster administrator has to "
+                    + "enable it (member setting hazelcast.jet.enabled=true, or HZ_JET_ENABLED=true for the "
+                    + "container image). Non-SQL tools are not affected.", context);
+        }
+
         // SQL errors
         if (message.contains("SQL") || message.contains("query")) {
             return String.format("%s: SQL error - %s. "

@@ -102,8 +102,11 @@ public class BuiltInPrompts {
                                - Explain that this was a cache hit
                             3. If the key does not exist (CACHE MISS):
                                - Explain that this was a cache miss
-                               - Suggest checking if the map name is correct using the `hazelcast://structures/list` resource
+                               - Suggest checking if the map name is correct using the `list_structures` tool
                                - Show the total size of the map using `map_size`
+
+                            If more than one Hazelcast cluster is configured, every tool needs a `cluster`
+                            argument: call `list_clusters` first and use the id of the cluster that holds this map.
 
                             Map: %s
                             Key: %s
@@ -141,14 +144,20 @@ public class BuiltInPrompts {
                                 4. Summarize the data structure: what kind of data it holds, key patterns, value structure
                                 5. If the values contain structured JSON, describe the schema
 
+                                If more than one Hazelcast cluster is configured, call `list_clusters` first and
+                                pass the id of the right cluster as the `cluster` argument of every tool.
+
                                 Structure to explore: %s
                                 """, focus, focus);
                     } else {
                         prompt = """
-                                I want to explore all data in this Hazelcast cluster. Please:
+                                I want to explore the data in Hazelcast. Please:
 
-                                1. Read the `hazelcast://cluster/info` resource to understand the cluster
-                                2. Read the `hazelcast://structures/list` resource to see all data structures
+                                1. Call `list_clusters` to see the configured clusters, their version and capabilities.
+                                   If there is more than one, explore each in turn and pass its id as the
+                                   `cluster` argument of every tool.
+                                2. Call `list_structures` (or read the `hazelcast://<cluster>/structures/list`
+                                   resource) to see all data structures of the cluster
                                 3. For each IMap found:
                                    - Show its name and size
                                    - Use `map_keys` with limit 5 to show sample keys

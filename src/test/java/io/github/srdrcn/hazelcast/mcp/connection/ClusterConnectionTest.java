@@ -35,7 +35,7 @@ public class ClusterConnectionTest {
         public final List<HazelcastInstance> clients = new ArrayList<>();
         final List<LifecycleService> lifecycles = new ArrayList<>();
         public RuntimeException failure;
-        String[] memberVersions = {"5.3.8"};
+        public String[] memberVersions = {"5.3.8"};
 
         @Override
         public HazelcastInstance create(ClientConfig config) {

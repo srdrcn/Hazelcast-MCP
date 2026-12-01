@@ -2,6 +2,10 @@ package io.github.srdrcn.hazelcast.mcp.tools;
 
 import com.hazelcast.core.HazelcastInstance;
 import io.github.srdrcn.hazelcast.mcp.access.AccessController;
+import io.github.srdrcn.hazelcast.mcp.capability.Capability;
+import io.github.srdrcn.hazelcast.mcp.capability.CapabilityRules;
+import io.github.srdrcn.hazelcast.mcp.capability.Support;
+import io.github.srdrcn.hazelcast.mcp.connection.ClientFeatures;
 import io.github.srdrcn.hazelcast.mcp.connection.ClusterConnection;
 import io.github.srdrcn.hazelcast.mcp.connection.ClusterRegistry;
 import io.github.srdrcn.hazelcast.mcp.connection.ClusterUnavailableException;
@@ -13,11 +17,14 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.JsonSchema;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Supplier;
 
 /**
@@ -30,17 +37,25 @@ import java.util.function.Supplier;
  * behaviour of an individual tool is exactly what it was for a single cluster.
  *
  * <p>{@code cluster} is required when more than one cluster is configured and optional otherwise.
+ *
+ * <p>Capabilities: a tool is published only if at least one configured cluster might support it
+ * (see {@link CapabilityRules}), and each call is checked again against the cluster it addresses,
+ * because clusters of different versions and editions sit behind the same tool.
  */
 public class ClusterToolRouter {
 
     public static final String CLUSTER_PARAM = "cluster";
 
+    private static final Logger logger = LoggerFactory.getLogger(ClusterToolRouter.class);
+
     private final ClusterRegistry registry;
+    private final ClientFeatures clientFeatures;
     /** cluster id -> tool name -> the tool bound to that cluster. */
     private final Map<String, Map<String, SyncToolSpecification>> toolsByCluster = new LinkedHashMap<>();
 
     public ClusterToolRouter(ClusterRegistry registry) {
         this.registry = registry;
+        this.clientFeatures = registry.clientFeatures();
         for (ClusterConnection connection : registry.all()) {
             Map<String, SyncToolSpecification> tools = new LinkedHashMap<>();
             for (SyncToolSpecification spec : createTools(connection)) {
@@ -50,16 +65,43 @@ public class ClusterToolRouter {
         }
     }
 
-    /** The routed tools, one specification per tool name. */
+    /**
+     * The routed tools, one specification per tool name. Tools that no configured cluster can
+     * support are left out, so clients are not offered something that can never work.
+     */
     public List<SyncToolSpecification> getToolSpecifications() {
         Map<String, SyncToolSpecification> template = toolsByCluster.values().iterator().next();
         List<SyncToolSpecification> routed = new ArrayList<>();
+        Map<Capability, Integer> omitted = new TreeMap<>();
         for (SyncToolSpecification spec : template.values()) {
             String toolName = spec.tool().name();
+            Capability capability = Capability.forTool(toolName);
+            if (!anyClusterMaySupport(capability)) {
+                omitted.merge(capability, 1, Integer::sum);
+                continue;
+            }
             routed.add(new SyncToolSpecification(withClusterParameter(spec.tool()),
                     (exchange, request) -> route(toolName, exchange, request)));
         }
+        omitted.forEach((capability, count) -> logger.info(
+                "Not registering the {} {} tool(s): no configured cluster supports them. {}",
+                count, capability.label(), firstReason(capability)));
         return routed;
+    }
+
+    /** A cluster whose version is still unknown counts as "might support". */
+    private boolean anyClusterMaySupport(Capability capability) {
+        for (ClusterConnection connection : registry.all()) {
+            if (!CapabilityRules.evaluate(capability, connection, clientFeatures).isUnsupported()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String firstReason(Capability capability) {
+        ClusterConnection first = registry.all().iterator().next();
+        return "Cluster '" + first.id() + "': " + CapabilityRules.evaluate(capability, first, clientFeatures).reason();
     }
 
     private CallToolResult route(String toolName, McpSyncServerExchange exchange, CallToolRequest request) {
@@ -80,10 +122,24 @@ public class ClusterToolRouter {
             return error(e.getMessage());
         }
 
+        // What can be ruled out without the member version (client jar, edition) is ruled out first,
+        // so the answer does not depend on whether the cluster happens to be reachable.
+        Capability capability = Capability.forTool(toolName);
+        Support support = CapabilityRules.evaluate(capability, connection, clientFeatures);
+        if (support.isUnsupported()) {
+            return error(unsupported(toolName, connection, support));
+        }
+
         try {
             connection.getClient(); // connects on first use; fails fast while the cluster is down
         } catch (ClusterUnavailableException e) {
             return error(e.getMessage());
+        }
+
+        // Now the member version is known for certain.
+        support = CapabilityRules.evaluate(capability, connection, clientFeatures);
+        if (support.isUnsupported()) {
+            return error(unsupported(toolName, connection, support));
         }
 
         try {
@@ -96,6 +152,12 @@ public class ClusterToolRouter {
         }
     }
 
+    private static String unsupported(String toolName, ClusterConnection connection, Support support) {
+        String version = connection.memberVersion().map(v -> "Hazelcast " + v).orElse("version not yet known");
+        return "Tool '" + toolName + "' is not supported on cluster '" + connection.id() + "' (" + version
+                + ", " + connection.settings().edition().label() + " edition): " + support.reason();
+    }
+
     /** Copy of the tool definition whose input schema also declares the {@code cluster} argument. */
     private Tool withClusterParameter(Tool tool) {
         List<String> ids = registry.ids();
@@ -105,7 +167,8 @@ public class ClusterToolRouter {
         clusterProperty.put("type", "string");
         clusterProperty.put("enum", ids);
         clusterProperty.put("description", required
-                ? "Id of the Hazelcast cluster to run this on (required). One of: " + String.join(", ", ids) + "."
+                ? "Id of the Hazelcast cluster to run this on (required). One of: " + String.join(", ", ids)
+                        + ". Call list_clusters for status, version and capabilities."
                 : "Id of the Hazelcast cluster to run this on. Optional: '" + ids.get(0)
                         + "' is the only configured cluster.");
 
