@@ -24,17 +24,17 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-class ClusterConnectionTest {
+public class ClusterConnectionTest {
 
-    static final ClientFeatures COMMUNITY = new ClientFeatures("5.7.0", false, false, false);
-    static final ClientFeatures ENTERPRISE = new ClientFeatures("5.7.0", true, true, true);
+    public static final ClientFeatures COMMUNITY = new ClientFeatures("5.7.0", false, false, false);
+    public static final ClientFeatures ENTERPRISE = new ClientFeatures("5.7.0", true, true, true);
 
     /** A scripted stand-in for HazelcastClient.newHazelcastClient(). */
-    static final class FakeFactory implements ClientFactory {
-        final List<ClientConfig> configs = new ArrayList<>();
-        final List<HazelcastInstance> clients = new ArrayList<>();
+    public static final class FakeFactory implements ClientFactory {
+        public final List<ClientConfig> configs = new ArrayList<>();
+        public final List<HazelcastInstance> clients = new ArrayList<>();
         final List<LifecycleService> lifecycles = new ArrayList<>();
-        RuntimeException failure;
+        public RuntimeException failure;
         String[] memberVersions = {"5.3.8"};
 
         @Override

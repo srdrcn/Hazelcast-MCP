@@ -16,9 +16,9 @@ import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class ClientConfigFactoryTest {
+public class ClientConfigFactoryTest {
 
-    static ClusterSettings settings(String id, String username, Secret password, Secret token, TlsSettings tls) {
+    public static ClusterSettings settings(String id, String username, Secret password, Secret token, TlsSettings tls) {
         return new ClusterSettings(id, id + "-name", List.of("10.0.0.1:5701", "10.0.0.2:5701"),
                 Edition.COMMUNITY, username, password, token, tls, new McpServerConfig.AccessConfig(),
                 Duration.ofSeconds(4), Duration.ofSeconds(20));

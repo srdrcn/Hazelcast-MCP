@@ -1,21 +1,12 @@
 package io.github.srdrcn.hazelcast.mcp.server;
 
-import io.github.srdrcn.hazelcast.mcp.access.AccessController;
 import io.github.srdrcn.hazelcast.mcp.config.ClusterSettings;
 import io.github.srdrcn.hazelcast.mcp.config.McpServerConfig;
 import io.github.srdrcn.hazelcast.mcp.connection.ClusterConnection;
 import io.github.srdrcn.hazelcast.mcp.connection.ClusterRegistry;
 import io.github.srdrcn.hazelcast.mcp.prompts.BuiltInPrompts;
 import io.github.srdrcn.hazelcast.mcp.resources.ClusterResources;
-import io.github.srdrcn.hazelcast.mcp.tools.MapTools;
-import io.github.srdrcn.hazelcast.mcp.tools.SqlTools;
-import io.github.srdrcn.hazelcast.mcp.tools.VectorTools;
-import io.github.srdrcn.hazelcast.mcp.tools.QueueTools;
-import io.github.srdrcn.hazelcast.mcp.tools.CollectionTools;
-import io.github.srdrcn.hazelcast.mcp.tools.MultiMapTools;
-import io.github.srdrcn.hazelcast.mcp.tools.AtomicTools;
-import io.github.srdrcn.hazelcast.mcp.tools.TopicTools;
-import io.github.srdrcn.hazelcast.mcp.tools.RingbufferTools;
+import io.github.srdrcn.hazelcast.mcp.tools.ClusterToolRouter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;
@@ -91,35 +82,14 @@ public class HazelcastMcpServer {
         registry.connectAll(warmUp);
         registry.startBackgroundRetry();
 
-        // 2. Tool/resource/prompt providers.
-        //    Interim wiring: everything targets the first configured cluster.
+        // 2. Tools: every tool exists once and is routed by its 'cluster' argument.
+        List<McpServerFeatures.SyncToolSpecification> allTools =
+                new ArrayList<>(new ClusterToolRouter(registry).getToolSpecifications());
+
+        //    Resources still describe the first configured cluster only.
         ClusterConnection primary = registry.all().iterator().next();
-        if (registry.size() > 1) {
-            logger.warn("{} clusters are configured but tools are bound to '{}' only", registry.size(), primary.id());
-        }
-        AccessController accessController = primary.accessController();
-        MapTools mapTools = new MapTools(primary::getClient, accessController);
-        SqlTools sqlTools = new SqlTools(primary::getClient, accessController);
-        VectorTools vectorTools = new VectorTools(primary::getClient, accessController);
-        QueueTools queueTools = new QueueTools(primary::getClient, accessController);
-        CollectionTools collectionTools = new CollectionTools(primary::getClient, accessController);
-        MultiMapTools multiMapTools = new MultiMapTools(primary::getClient, accessController);
-        AtomicTools atomicTools = new AtomicTools(primary::getClient, accessController);
-        TopicTools topicTools = new TopicTools(primary::getClient, accessController);
-        RingbufferTools ringbufferTools = new RingbufferTools(primary::getClient, accessController);
         ClusterResources clusterResources = new ClusterResources(primary);
         BuiltInPrompts builtInPrompts = new BuiltInPrompts(config.getMcp().getPrompts());
-
-        List<McpServerFeatures.SyncToolSpecification> allTools = new ArrayList<>();
-        allTools.addAll(mapTools.getToolSpecifications());
-        allTools.addAll(sqlTools.getToolSpecifications());
-        allTools.addAll(vectorTools.getToolSpecifications());
-        allTools.addAll(queueTools.getToolSpecifications());
-        allTools.addAll(collectionTools.getToolSpecifications());
-        allTools.addAll(multiMapTools.getToolSpecifications());
-        allTools.addAll(atomicTools.getToolSpecifications());
-        allTools.addAll(topicTools.getToolSpecifications());
-        allTools.addAll(ringbufferTools.getToolSpecifications());
 
         List<McpServerFeatures.SyncResourceSpecification> allResources = new ArrayList<>();
         allResources.addAll(clusterResources.getResourceSpecifications());
