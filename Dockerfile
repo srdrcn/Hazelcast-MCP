@@ -22,8 +22,10 @@ RUN mvn clean package -DskipTests -B -q
 
 # --- Stage 2: Runtime ---
 FROM eclipse-temurin:17-jre-alpine
-LABEL maintainer="bhmortim@gmail.com"
-LABEL description="Hazelcast Client MCP Server — AI agent access to Hazelcast clusters"
+LABEL org.opencontainers.image.title="Hazelcast MCP Server (multi-cluster fork)"
+LABEL org.opencontainers.image.description="MCP server giving AI agents access to Hazelcast clusters. Fork of bhmortim/Hazelcast-MCP; not an official Hazelcast product."
+LABEL org.opencontainers.image.source="https://github.com/srdrcn/Hazelcast-MCP"
+LABEL org.opencontainers.image.licenses="Apache-2.0"
 
 WORKDIR /app
 
@@ -39,7 +41,4 @@ EXPOSE 3000
 # JVM tuning defaults
 ENV JAVA_OPTS="-Xmx512m -Xms256m"
 
-# Entrypoint supports overriding the main class for demo-loader
-ENV MAIN_CLASS="com.hazelcast.mcp.server.HazelcastMcpServer"
-
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -cp hazelcast-mcp-server.jar $MAIN_CLASS /app/hazelcast-mcp.yaml"]
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar hazelcast-mcp-server.jar /app/hazelcast-mcp.yaml"]

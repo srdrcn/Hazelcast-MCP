@@ -7,7 +7,7 @@
 
 hazelcast:
   cluster:
-    name: "demo"
+    name: "dev"
     members:
       - "hazelcast:5701"
   security:

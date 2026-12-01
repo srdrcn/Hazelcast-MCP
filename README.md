@@ -1,12 +1,16 @@
 # Hazelcast Client MCP Server
 
+> **Fork notice.** This repository is a fork of [bhmortim/Hazelcast-MCP](https://github.com/bhmortim/Hazelcast-MCP)
+> (Apache License 2.0). It is **not an official Hazelcast product**. See
+> [Changes from the upstream project](#changes-from-the-upstream-project) for what was modified.
+
 An open-source [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that gives AI agents full access to your Hazelcast cluster. Claude, Cursor, VS Code Copilot, and custom LangChain agents can query, write, and manage **every major Hazelcast data structure** through natural language.
 
 > **57 tools** covering IMap, IQueue, IList, ISet, MultiMap, AtomicLong, ITopic, Ringbuffer, SQL, and VectorCollection — plus cluster discovery, access control, and three transport options.
 
 ## Docker Quickstart
 
-Zero setup, includes demo data:
+Zero setup:
 
 ```bash
 # Linux / macOS
@@ -16,7 +20,7 @@ HAZELCAST_MCP_TRANSPORT=sse docker compose up --build
 $env:HAZELCAST_MCP_TRANSPORT="sse"; docker compose up --build
 ```
 
-This spins up a Hazelcast node with Jet enabled, seeds financial demo data with live streaming feeds, and starts the MCP server at `http://localhost:3000/mcp`.
+This spins up a single Hazelcast node and starts the MCP server at `http://localhost:3000/mcp`.
 
 ### Connect Claude Desktop
 
@@ -212,15 +216,13 @@ These prompts work with Claude Desktop (or any MCP client) and showcase the full
 "Show me everything in the cluster — maps, queues, lists, all of it"
 ```
 
-### Maps and SQL (works with demo data)
+### Maps and SQL
 
 ```
-"Get AAPL from the market-data map"
-"Show me all keys in the trades map"
-"Find Tesla trades: SELECT * FROM trades WHERE symbol='TSLA'"
-"What are the top 5 trades by notional value?"
-"How many buy vs sell trades? Group by side."
-"Compare risk metrics for all three accounts"
+"Get the entry with key 'user:42' from the customers map"
+"Show me all keys in the orders map"
+"Find large orders: SELECT * FROM orders WHERE amount > 1000"
+"How many orders per status? Group by status."
 ```
 
 ### Queues
@@ -293,38 +295,6 @@ alerts exist for AAPL."
 "Audit everything: list all structures in the cluster, check the sizes of each map, show me the
 queue depths, and give me a summary of what's in the cluster."
 ```
-
-## Demo Data
-
-The Docker quickstart includes a financial trading dataset with live streaming feeds.
-
-### Static seed data
-
-| IMap | Keys | Contents | Records |
-|------|------|----------|---------|
-| `market-data` | Ticker symbols (`AAPL`, `GOOGL`, `MSFT`, ...) | Bid, ask, last, open, high, low, volume, change, changePct | 12 symbols |
-| `trades` | Trade IDs (`TRD-00001` – `TRD-00080`) | Symbol, side, quantity, price, notional, account, status | ~80 trades |
-| `positions` | Account-symbol keys | Net quantity, side, avgCost, marketPrice, unrealizedPnL | ~15 positions |
-| `risk-metrics` | Account IDs (`ACCT-HF-001`, `ACCT-HF-002`, `ACCT-AM-003`) | TotalExposure, VaR95, VaR99, sharpeRatio, maxDrawdown, beta | 3 accounts |
-
-**Symbols:** AAPL, GOOGL, MSFT, AMZN, TSLA, JPM, GS, NVDA, META, NFLX, BAC, INTC
-
-### Live data feeds
-
-| IMap | Source | API Key? | Interval |
-|------|--------|----------|----------|
-| `crypto` | [CoinGecko](https://www.coingecko.com/en/api) | No | 30s |
-| `stocks` | [Alpha Vantage](https://www.alphavantage.co/support/#api-key) | Yes (free) | 5m |
-| `news` | [NewsAPI](https://newsapi.org/register) | Yes (free) | 10m |
-| `market-insights` | Jet pipeline (internal) | No | 5m |
-
-**Crypto works out of the box.** Stocks and news are optional:
-
-```bash
-ALPHA_VANTAGE_API_KEY=your_key NEWS_API_KEY=your_key HAZELCAST_MCP_TRANSPORT=sse docker compose up --build
-```
-
-Free API keys: [Alpha Vantage](https://www.alphavantage.co/support/#api-key) (25 req/day) · [NewsAPI](https://newsapi.org/register) (100 req/day)
 
 ## Quick Start (without Docker)
 
@@ -426,7 +396,7 @@ Add to `.cursor/mcp.json`:
       "command": "docker",
       "args": ["exec", "-i", "hazelcast-mcp-server",
                "java", "-Xmx512m", "-cp", "hazelcast-mcp-server.jar",
-               "com.hazelcast.mcp.server.HazelcastMcpServer",
+               "io.github.srdrcn.hazelcast.mcp.server.HazelcastMcpServer",
                "/app/hazelcast-mcp.yaml"]
     }
   }
@@ -446,8 +416,6 @@ Add to `.cursor/mcp.json`:
 | `HAZELCAST_MCP_SECURITY_TOKEN` | Token-based auth | (empty) |
 | `HAZELCAST_MCP_TRANSPORT` | Transport: `stdio`, `sse`, or `sse-legacy` | `stdio` |
 | `HAZELCAST_MCP_ACCESS_MODE` | Access control: `all`, `allowlist`, `denylist` | `all` |
-| `ALPHA_VANTAGE_API_KEY` | Alpha Vantage API key for live stock data | (disabled) |
-| `NEWS_API_KEY` | NewsAPI key for live financial news | (disabled) |
 
 ### Access Control
 
@@ -508,7 +476,6 @@ Hazelcast Client MCP Server
 - **Transport**: stdio (local), Streamable HTTP / legacy SSE via embedded Jetty 12
 - **Build**: Maven with fat JAR via `maven-shade-plugin`
 - **Docker**: Multi-stage build (`eclipse-temurin:17`), Compose quickstart
-- **Live Data**: CoinGecko, Alpha Vantage, NewsAPI with Hazelcast Jet
 - **Tested With**: Claude Desktop + `mcp-remote` 0.1.37 (Windows & macOS)
 
 ## Known Issues
@@ -516,6 +483,22 @@ Hazelcast Client MCP Server
 - **Jackson 3.x classpath conflict.** MCP SDK 1.0.0 transitively includes `mcp-json-jackson3` which brings Jackson 3.x, causing `NoSuchFieldError: POJO` at runtime. This project excludes `mcp-json-jackson3` in `pom.xml` and uses `mcp-json-jackson2` only. Keep this exclusion if you fork or upgrade.
 - **AtomicLong requires CP Subsystem.** If CP is not enabled on the cluster, the 5 atomic tools will return a descriptive error message rather than failing silently.
 
-## License
+## Changes from the upstream project
 
-Apache License 2.0
+This fork is based on [bhmortim/Hazelcast-MCP](https://github.com/bhmortim/Hazelcast-MCP) by Brian Mortimore.
+The following changes were made (Apache License 2.0, section 4(b)):
+
+- Removed the financial demo (`demo/` package: demo data loader, live market/news feeds, Jet pipeline)
+  together with the related Docker Compose service and documentation.
+- Renamed the Maven `groupId` from `com.hazelcast` to `io.github.srdrcn` and the Java package from
+  `com.hazelcast.mcp` to `io.github.srdrcn.hazelcast.mcp`, because this is not an official Hazelcast project.
+- Added `LICENSE` and `NOTICE` files.
+
+## License and attribution
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
+
+Original work: "Hazelcast Client MCP Server", Copyright 2026 Brian Mortimore
+([bhmortim/Hazelcast-MCP](https://github.com/bhmortim/Hazelcast-MCP)). Modifications in this fork are listed
+above and in [NOTICE](NOTICE). Hazelcast is a trademark of Hazelcast, Inc.; this project is not affiliated
+with or endorsed by Hazelcast, Inc.

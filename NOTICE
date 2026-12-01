@@ -1,0 +1,18 @@
+Hazelcast MCP Server (multi-cluster fork)
+Copyright 2026 The Hazelcast-MCP fork contributors (https://github.com/srdrcn/Hazelcast-MCP)
+
+This product is a modified version of "Hazelcast Client MCP Server"
+(https://github.com/bhmortim/Hazelcast-MCP), Copyright 2026 Brian Mortimore,
+licensed under the Apache License, Version 2.0.
+
+This is NOT an official Hazelcast product. "Hazelcast" is a trademark of
+Hazelcast, Inc.; it is used here only to describe what the software connects to.
+
+Summary of modifications made in this fork (see README.md, section
+"Changes from the upstream project", for the full list):
+
+  - Removed the financial demo package (demo data loader, live feeds, Jet pipeline).
+  - Renamed the Maven groupId and Java package from com.hazelcast(.mcp) to
+    io.github.srdrcn(.hazelcast.mcp).
+  - Added multi-cluster support, per-cluster capability detection, read-only
+    security defaults, audit logging and OpenShift deployment manifests.

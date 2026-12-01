@@ -15,7 +15,7 @@
         </encoder>
     </appender>
 
-    <logger name="com.hazelcast.mcp" level="INFO"/>
+    <logger name="io.github.srdrcn.hazelcast.mcp" level="INFO"/>
     <logger name="com.hazelcast" level="WARN"/>
     <logger name="io.modelcontextprotocol" level="INFO"/>
 
