@@ -432,7 +432,7 @@ Example manifests are in [`deploy/openshift`](deploy/openshift):
 oc create secret generic hazelcast-mcp-credentials --from-literal=payments-password='…'
 ```
 
-Edit `deploy/openshift/configmap.yaml` (clusters) and `deployment.yaml` (image), then:
+Edit `deploy/openshift/configmap.yaml` (clusters) and, if you mirror the image, `deployment.yaml`, then:
 
 ```bash
 oc apply -k deploy/openshift
@@ -462,8 +462,9 @@ Integration tests use Testcontainers and start a Hazelcast **5.3.8** and a **5.7
 side. Override the images with `-Dhazelcast.test.legacyImage=…` / `-Dhazelcast.test.currentImage=…`.
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `./mvnw verify` on every
-push and, when the repository secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` are set, builds the
-container image and pushes it to Docker Hub as `<DOCKER_USERNAME>/hazelcast-mcp-server`.
+push and builds the container image. When the repository secret `DOCKER_PASSWORD` is set, the image is
+pushed to Docker Hub as `chosenwar/hazelcast-mcp-server` (set the optional secret `DOCKER_USERNAME` to
+push to another account).
 
 ## What was and was not verified
 

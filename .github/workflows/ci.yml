@@ -5,10 +5,12 @@
 #   docker  - builds the container image and, if Docker Hub credentials are configured, pushes it
 #             as <DOCKER_USERNAME>/hazelcast-mcp-server.
 #
+# The image is pushed to the Docker Hub account "chosenwar" (chosenwar/hazelcast-mcp-server).
 # Repository secrets used by the docker job (Settings > Secrets and variables > Actions):
-#   DOCKER_USERNAME   Docker Hub user or organisation
-#   DOCKER_PASSWORD   Docker Hub password, or better an access token with write permission
-# Without them the image is still built (so the Dockerfile stays verified) but not pushed.
+#   DOCKER_PASSWORD   required to push: Docker Hub password, or better an access token with
+#                     write permission, of that account
+#   DOCKER_USERNAME   optional: push to a different Docker Hub account instead
+# Without DOCKER_PASSWORD the image is still built (so the Dockerfile stays verified) but not pushed.
 #
 # Image tags:  latest (default branch) | <branch name> | <version> for git tags vX.Y.Z | sha-<short>
 
@@ -70,7 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME || 'chosenwar' }}
       DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
     steps:
       - name: Check out
@@ -85,7 +87,7 @@ jobs:
           else
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "image=hazelcast-mcp-server" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Image not pushed::The repository secrets DOCKER_USERNAME and DOCKER_PASSWORD are not set. The image is built to verify the Dockerfile, but it is not pushed."
+            echo "::notice title=Image not pushed::The repository secret DOCKER_PASSWORD is not set. The image is built to verify the Dockerfile, but it is not pushed."
           fi
 
       - name: Set up Docker Buildx

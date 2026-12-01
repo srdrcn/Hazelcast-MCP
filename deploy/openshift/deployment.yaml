@@ -25,9 +25,9 @@ spec:
           type: RuntimeDefault
       containers:
         - name: hazelcast-mcp-server
-          # Image published by the GitHub Actions workflow of this repository; replace the
-          # account, and prefer a version tag or digest mirrored into your internal registry.
-          image: docker.io/CHANGE_ME/hazelcast-mcp-server:latest
+          # Image published by the GitHub Actions workflow of this repository. For production
+          # prefer a version tag or digest, mirrored into your internal registry.
+          image: docker.io/chosenwar/hazelcast-mcp-server:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: mcp
