@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.concurrent.ExecutionException;
 
 /**
@@ -27,12 +28,24 @@ public class RingbufferTools {
     private static final Logger logger = LoggerFactory.getLogger(RingbufferTools.class);
     private static final JacksonMcpJsonMapper JSON_MAPPER = new JacksonMcpJsonMapper(new ObjectMapper());
 
-    private final HazelcastInstance client;
+    private final Supplier<HazelcastInstance> clientSupplier;
     private final AccessController accessController;
 
     public RingbufferTools(HazelcastInstance client, AccessController accessController) {
-        this.client = client;
+        this(() -> client, accessController);
+    }
+
+    /**
+     * @param clientSupplier resolves the cluster connection on each call, so the tools can be
+     *                       created before (or without) the cluster being reachable
+     */
+    public RingbufferTools(Supplier<HazelcastInstance> clientSupplier, AccessController accessController) {
+        this.clientSupplier = clientSupplier;
         this.accessController = accessController;
+    }
+
+    private HazelcastInstance client() {
+        return clientSupplier.get();
     }
 
     public List<McpServerFeatures.SyncToolSpecification> getToolSpecifications() {
@@ -70,14 +83,14 @@ public class RingbufferTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("add", ringbufferName));
                         }
-                        Ringbuffer<Object> ringbuffer = client.getRingbuffer(ringbufferName);
+                        Ringbuffer<Object> ringbuffer = client().getRingbuffer(ringbufferName);
                         long sequence = ringbuffer.add(JsonSerializer.toHazelcastJson(value));
                         return textResult(JsonSerializer.toJsonString(Map.of(
                                 "ringbufferName", ringbufferName,
                                 "sequence", sequence
                         )));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_add", client));
+                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_add", clientSupplier));
                     }
                 }
         );
@@ -105,7 +118,7 @@ public class RingbufferTools {
                         if (!accessController.isRingbufferAccessible(ringbufferName)) {
                             return errorResult(accessController.getDenialMessage("read", ringbufferName));
                         }
-                        Ringbuffer<Object> ringbuffer = client.getRingbuffer(ringbufferName);
+                        Ringbuffer<Object> ringbuffer = client().getRingbuffer(ringbufferName);
                         Object item = ringbuffer.readOne(sequence);
                         return textResult(JsonSerializer.toJsonString(Map.of(
                                 "ringbufferName", ringbufferName,
@@ -113,7 +126,7 @@ public class RingbufferTools {
                                 "value", JsonSerializer.toJson(item)
                         )));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_read", client));
+                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_read", clientSupplier));
                     }
                 }
         );
@@ -145,7 +158,7 @@ public class RingbufferTools {
                         if (!accessController.isRingbufferAccessible(ringbufferName)) {
                             return errorResult(accessController.getDenialMessage("read", ringbufferName));
                         }
-                        Ringbuffer<Object> ringbuffer = client.getRingbuffer(ringbufferName);
+                        Ringbuffer<Object> ringbuffer = client().getRingbuffer(ringbufferName);
                         ReadResultSet<Object> resultSet = ringbuffer.readManyAsync(startSequence, minCount, maxCount, null)
                                 .toCompletableFuture().get();
                         List<Object> items = new ArrayList<>();
@@ -159,9 +172,9 @@ public class RingbufferTools {
                                 "items", items
                         )));
                     } catch (ExecutionException | InterruptedException e) {
-                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_read_many", client));
+                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_read_many", clientSupplier));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_read_many", client));
+                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_read_many", clientSupplier));
                     }
                 }
         );
@@ -187,14 +200,14 @@ public class RingbufferTools {
                         if (!accessController.isRingbufferAccessible(ringbufferName)) {
                             return errorResult(accessController.getDenialMessage("get", ringbufferName));
                         }
-                        Ringbuffer<Object> ringbuffer = client.getRingbuffer(ringbufferName);
+                        Ringbuffer<Object> ringbuffer = client().getRingbuffer(ringbufferName);
                         long size = ringbuffer.size();
                         return textResult(JsonSerializer.toJsonString(Map.of(
                                 "ringbufferName", ringbufferName,
                                 "size", size
                         )));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_size", client));
+                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_size", clientSupplier));
                     }
                 }
         );
@@ -220,14 +233,14 @@ public class RingbufferTools {
                         if (!accessController.isRingbufferAccessible(ringbufferName)) {
                             return errorResult(accessController.getDenialMessage("get", ringbufferName));
                         }
-                        Ringbuffer<Object> ringbuffer = client.getRingbuffer(ringbufferName);
+                        Ringbuffer<Object> ringbuffer = client().getRingbuffer(ringbufferName);
                         long capacity = ringbuffer.capacity();
                         return textResult(JsonSerializer.toJsonString(Map.of(
                                 "ringbufferName", ringbufferName,
                                 "capacity", capacity
                         )));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_capacity", client));
+                        return errorResult(ErrorTranslator.translate(e, "ringbuffer_capacity", clientSupplier));
                     }
                 }
         );

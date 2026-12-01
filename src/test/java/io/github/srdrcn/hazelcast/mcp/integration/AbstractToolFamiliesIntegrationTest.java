@@ -13,7 +13,9 @@ import io.github.srdrcn.hazelcast.mcp.tools.RingbufferTools;
 import io.github.srdrcn.hazelcast.mcp.tools.SqlTools;
 import io.github.srdrcn.hazelcast.mcp.tools.TopicTools;
 import io.modelcontextprotocol.server.McpServerFeatures;
+import io.github.srdrcn.hazelcast.mcp.connection.ClientFeatures;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -150,6 +152,7 @@ abstract class AbstractToolFamiliesIntegrationTest {
      */
     @Test
     void atomicLongIsRejectedByTheCommunityClient() {
+        Assumptions.assumeFalse(ClientFeatures.detect().cpSubsystem(), "only meaningful with the Community client");
         String error = assertError(call(tools, "atomic_get", Map.of("name", "compat-counter")));
         assertTrue(error.contains("Enterprise"), error);
         assertEquals(1, client.getCluster().getMembers().size());

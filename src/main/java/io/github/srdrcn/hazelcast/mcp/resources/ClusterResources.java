@@ -4,7 +4,7 @@ import com.hazelcast.cluster.Member;
 import com.hazelcast.core.DistributedObject;
 import com.hazelcast.core.HazelcastInstance;
 import com.hazelcast.map.IMap;
-import io.github.srdrcn.hazelcast.mcp.connection.HazelcastConnectionManager;
+import io.github.srdrcn.hazelcast.mcp.connection.ClusterConnection;
 import io.github.srdrcn.hazelcast.mcp.serialization.JsonSerializer;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.Resource;
@@ -26,10 +26,10 @@ public class ClusterResources {
 
     private static final Logger logger = LoggerFactory.getLogger(ClusterResources.class);
 
-    private final HazelcastConnectionManager connectionManager;
+    private final ClusterConnection connection;
 
-    public ClusterResources(HazelcastConnectionManager connectionManager) {
-        this.connectionManager = connectionManager;
+    public ClusterResources(ClusterConnection connection) {
+        this.connection = connection;
     }
 
     public List<McpServerFeatures.SyncResourceSpecification> getResourceSpecifications() {
@@ -52,11 +52,11 @@ public class ClusterResources {
                         "application/json", null, null, null, null),
                 (exchange, request) -> {
                     try {
-                        HazelcastInstance client = connectionManager.getClient();
+                        HazelcastInstance client = connection.getClient();
                         Set<Member> members = client.getCluster().getMembers();
 
                         Map<String, Object> info = new LinkedHashMap<>();
-                        info.put("clusterName", client.getConfig().getClusterName());
+                        info.put("clusterName", connection.settings().clusterName());
                         info.put("memberCount", members.size());
                         info.put("members", members.stream()
                                 .map(m -> Map.of(
@@ -89,12 +89,15 @@ public class ClusterResources {
                         "application/json", null, null, null, null),
                 (exchange, request) -> {
                     try {
-                        var health = connectionManager.getHealth();
+                        long start = System.nanoTime();
+                        boolean connected = connection.isConnected();
+                        int memberCount = connection.memberCount();
+                        long latencyMs = connected ? (System.nanoTime() - start) / 1_000_000 : -1;
                         Map<String, Object> result = new LinkedHashMap<>();
-                        result.put("status", health.status());
-                        result.put("connected", health.connected());
-                        result.put("memberCount", health.memberCount());
-                        result.put("latencyMs", health.latencyMs());
+                        result.put("status", connection.state().name());
+                        result.put("connected", connected);
+                        result.put("memberCount", memberCount);
+                        result.put("latencyMs", latencyMs);
 
                         String json = JsonSerializer.toJsonString(result);
                         return new ReadResourceResult(List.of(
@@ -118,7 +121,7 @@ public class ClusterResources {
                         "application/json", null, null, null, null),
                 (exchange, request) -> {
                     try {
-                        HazelcastInstance client = connectionManager.getClient();
+                        HazelcastInstance client = connection.getClient();
                         Collection<DistributedObject> objects = client.getDistributedObjects();
 
                         List<Map<String, Object>> structures = new ArrayList<>();
@@ -174,7 +177,7 @@ public class ClusterResources {
                     try {
                         String uri = request.uri();
                         String mapName = extractMapName(uri);
-                        HazelcastInstance client = connectionManager.getClient();
+                        HazelcastInstance client = connection.getClient();
                         IMap<Object, Object> map = client.getMap(mapName);
 
                         Map<String, Object> info = new LinkedHashMap<>();

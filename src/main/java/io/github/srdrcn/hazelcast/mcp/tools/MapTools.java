@@ -20,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -32,12 +33,24 @@ public class MapTools {
     private static final Logger logger = LoggerFactory.getLogger(MapTools.class);
     private static final JacksonMcpJsonMapper JSON_MAPPER = new JacksonMcpJsonMapper(new ObjectMapper());
 
-    private final HazelcastInstance client;
+    private final Supplier<HazelcastInstance> clientSupplier;
     private final AccessController accessController;
 
     public MapTools(HazelcastInstance client, AccessController accessController) {
-        this.client = client;
+        this(() -> client, accessController);
+    }
+
+    /**
+     * @param clientSupplier resolves the cluster connection on each call, so the tools can be
+     *                       created before (or without) the cluster being reachable
+     */
+    public MapTools(Supplier<HazelcastInstance> clientSupplier, AccessController accessController) {
+        this.clientSupplier = clientSupplier;
         this.accessController = accessController;
+    }
+
+    private HazelcastInstance client() {
+        return clientSupplier.get();
     }
 
     public List<McpServerFeatures.SyncToolSpecification> getToolSpecifications() {
@@ -81,7 +94,7 @@ public class MapTools {
                         if (!accessController.isMapAccessible(mapName)) {
                             return errorResult(accessController.getDenialMessage("get", mapName));
                         }
-                        IMap<String, Object> map = client.getMap(mapName);
+                        IMap<String, Object> map = client().getMap(mapName);
                         Object value = map.get(key);
                         if (value == null) {
                             return textResult(String.format("Key '%s' not found in map '%s'. Map size: %d",
@@ -91,7 +104,7 @@ public class MapTools {
                         return textResult(JsonSerializer.toJsonString(Map.of(
                                 "map", mapName, "key", key, "value", jsonValue)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_get", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_get", clientSupplier));
                     }
                 }
         );
@@ -126,7 +139,7 @@ public class MapTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("put", mapName));
                         }
-                        IMap<String, HazelcastJsonValue> map = client.getMap(mapName);
+                        IMap<String, HazelcastJsonValue> map = client().getMap(mapName);
                         HazelcastJsonValue hzValue = JsonSerializer.toHazelcastJson(value);
                         if (ttl != null && ttl > 0) {
                             map.put(key, hzValue, ttl, TimeUnit.SECONDS);
@@ -136,7 +149,7 @@ public class MapTools {
                         return textResult(String.format("Stored key '%s' in map '%s'%s",
                                 key, mapName, ttl != null ? " (TTL: " + ttl + "s)" : ""));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_put", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_put", clientSupplier));
                     }
                 }
         );
@@ -167,7 +180,7 @@ public class MapTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("delete", mapName));
                         }
-                        IMap<String, Object> map = client.getMap(mapName);
+                        IMap<String, Object> map = client().getMap(mapName);
                         Object removed = map.remove(key);
                         if (removed != null) {
                             return textResult(String.format("Removed key '%s' from map '%s'", key, mapName));
@@ -175,7 +188,7 @@ public class MapTools {
                             return textResult(String.format("Key '%s' was not present in map '%s'", key, mapName));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_delete", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_delete", clientSupplier));
                     }
                 }
         );
@@ -204,7 +217,7 @@ public class MapTools {
                         if (!accessController.isMapAccessible(mapName)) {
                             return errorResult(accessController.getDenialMessage("get", mapName));
                         }
-                        IMap<String, Object> map = client.getMap(mapName);
+                        IMap<String, Object> map = client().getMap(mapName);
                         Map<String, Object> result = map.getAll(new HashSet<>(keys));
                         Map<String, Object> jsonResult = new LinkedHashMap<>();
                         for (Map.Entry<String, Object> entry : result.entrySet()) {
@@ -216,7 +229,7 @@ public class MapTools {
                                 "requested", keys.size(),
                                 "entries", jsonResult)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_get_all", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_get_all", clientSupplier));
                     }
                 }
         );
@@ -256,7 +269,7 @@ public class MapTools {
                         if (!accessController.isMapAccessible(mapName) || !accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("put", mapName));
                         }
-                        IMap<String, HazelcastJsonValue> map = client.getMap(mapName);
+                        IMap<String, HazelcastJsonValue> map = client().getMap(mapName);
                         Map<String, HazelcastJsonValue> batch = new LinkedHashMap<>();
                         for (Map<String, Object> entry : entries) {
                             String key = (String) entry.get("key");
@@ -265,7 +278,7 @@ public class MapTools {
                         map.putAll(batch);
                         return textResult(String.format("Stored %d entries in map '%s'", batch.size(), mapName));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_put_all", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_put_all", clientSupplier));
                     }
                 }
         );
@@ -291,10 +304,10 @@ public class MapTools {
                         if (!accessController.isMapAccessible(mapName)) {
                             return errorResult(accessController.getDenialMessage("get", mapName));
                         }
-                        IMap<String, Object> map = client.getMap(mapName);
+                        IMap<String, Object> map = client().getMap(mapName);
                         return textResult(String.format("Map '%s' contains %d entries", mapName, map.size()));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_size", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_size", clientSupplier));
                     }
                 }
         );
@@ -322,7 +335,7 @@ public class MapTools {
                         if (!accessController.isMapAccessible(mapName)) {
                             return errorResult(accessController.getDenialMessage("get", mapName));
                         }
-                        IMap<String, Object> map = client.getMap(mapName);
+                        IMap<String, Object> map = client().getMap(mapName);
                         Set<String> allKeys = map.keySet();
                         List<String> keys = allKeys.stream().limit(limit).collect(Collectors.toList());
                         return textResult(JsonSerializer.toJsonString(Map.of(
@@ -332,7 +345,7 @@ public class MapTools {
                                 "limit", limit,
                                 "keys", keys)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_keys", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_keys", clientSupplier));
                     }
                 }
         );
@@ -360,7 +373,7 @@ public class MapTools {
                         if (!accessController.isMapAccessible(mapName)) {
                             return errorResult(accessController.getDenialMessage("get", mapName));
                         }
-                        IMap<String, Object> map = client.getMap(mapName);
+                        IMap<String, Object> map = client().getMap(mapName);
                         int totalSize = map.size();
                         List<Object> values = map.values().stream()
                                 .limit(limit)
@@ -373,7 +386,7 @@ public class MapTools {
                                 "limit", limit,
                                 "values", values)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_values", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_values", clientSupplier));
                     }
                 }
         );
@@ -401,12 +414,12 @@ public class MapTools {
                         if (!accessController.isMapAccessible(mapName)) {
                             return errorResult(accessController.getDenialMessage("get", mapName));
                         }
-                        IMap<String, Object> map = client.getMap(mapName);
+                        IMap<String, Object> map = client().getMap(mapName);
                         boolean exists = map.containsKey(key);
                         return textResult(String.format("Key '%s' %s in map '%s'",
                                 key, exists ? "EXISTS" : "DOES NOT EXIST", mapName));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_contains_key", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_contains_key", clientSupplier));
                     }
                 }
         );
@@ -441,12 +454,12 @@ public class MapTools {
                             return errorResult("Safety check: set 'confirm: true' to clear all entries from map '"
                                     + mapName + "'. This operation cannot be undone.");
                         }
-                        IMap<String, Object> map = client.getMap(mapName);
+                        IMap<String, Object> map = client().getMap(mapName);
                         int sizeBefore = map.size();
                         map.clear();
                         return textResult(String.format("Cleared map '%s'. Removed %d entries.", mapName, sizeBefore));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_clear", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_clear", clientSupplier));
                     }
                 }
         );
@@ -469,7 +482,7 @@ public class MapTools {
                     Map<String, Object> args = request.arguments();
                     String typeFilter = args.get("type") != null ? (String) args.get("type") : null;
                     try {
-                        Collection<DistributedObject> objects = client.getDistributedObjects();
+                        Collection<DistributedObject> objects = client().getDistributedObjects();
                         Map<String, String> serviceMap = Map.ofEntries(
                                 Map.entry("hz:impl:mapService", "IMap"),
                                 Map.entry("hz:impl:queueService", "IQueue"),
@@ -502,7 +515,7 @@ public class MapTools {
                                 "filter", typeFilter != null ? typeFilter : "none",
                                 "objects", results)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "list_structures", client));
+                        return errorResult(ErrorTranslator.translate(e, "list_structures", clientSupplier));
                     }
                 }
         );
@@ -537,7 +550,7 @@ public class MapTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("put_if_absent", mapName));
                         }
-                        IMap<String, HazelcastJsonValue> map = client.getMap(mapName);
+                        IMap<String, HazelcastJsonValue> map = client().getMap(mapName);
                         HazelcastJsonValue hzValue = JsonSerializer.toHazelcastJson(value);
                         HazelcastJsonValue previous;
                         if (ttl != null && ttl > 0) {
@@ -554,7 +567,7 @@ public class MapTools {
                                     key, mapName, JsonSerializer.toJsonString(prevJson)));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_put_if_absent", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_put_if_absent", clientSupplier));
                     }
                 }
         );
@@ -589,7 +602,7 @@ public class MapTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("replace", mapName));
                         }
-                        IMap<String, HazelcastJsonValue> map = client.getMap(mapName);
+                        IMap<String, HazelcastJsonValue> map = client().getMap(mapName);
                         HazelcastJsonValue newHzValue = JsonSerializer.toHazelcastJson(value);
                         if (oldValue != null) {
                             HazelcastJsonValue oldHzValue = JsonSerializer.toHazelcastJson(oldValue);
@@ -610,7 +623,7 @@ public class MapTools {
                             }
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_replace", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_replace", clientSupplier));
                     }
                 }
         );
@@ -640,7 +653,7 @@ public class MapTools {
                         if (!accessController.isMapAccessible(mapName)) {
                             return errorResult(accessController.getDenialMessage("get", mapName));
                         }
-                        IMap<String, Object> map = client.getMap(mapName);
+                        IMap<String, Object> map = client().getMap(mapName);
                         Set<Map.Entry<String, Object>> entrySet;
                         if (predicateStr != null) {
                             Predicate<String, Object> predicate = Predicates.sql(predicateStr);
@@ -664,7 +677,7 @@ public class MapTools {
                                 "returned", results.size(),
                                 "entries", results)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "map_entry_set", client));
+                        return errorResult(ErrorTranslator.translate(e, "map_entry_set", clientSupplier));
                     }
                 }
         );

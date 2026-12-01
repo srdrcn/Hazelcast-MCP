@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -28,12 +29,24 @@ public class MultiMapTools {
     private static final Logger logger = LoggerFactory.getLogger(MultiMapTools.class);
     private static final JacksonMcpJsonMapper JSON_MAPPER = new JacksonMcpJsonMapper(new ObjectMapper());
 
-    private final HazelcastInstance client;
+    private final Supplier<HazelcastInstance> clientSupplier;
     private final AccessController accessController;
 
     public MultiMapTools(HazelcastInstance client, AccessController accessController) {
-        this.client = client;
+        this(() -> client, accessController);
+    }
+
+    /**
+     * @param clientSupplier resolves the cluster connection on each call, so the tools can be
+     *                       created before (or without) the cluster being reachable
+     */
+    public MultiMapTools(Supplier<HazelcastInstance> clientSupplier, AccessController accessController) {
+        this.clientSupplier = clientSupplier;
         this.accessController = accessController;
+    }
+
+    private HazelcastInstance client() {
+        return clientSupplier.get();
     }
 
     public List<McpServerFeatures.SyncToolSpecification> getToolSpecifications() {
@@ -75,12 +88,12 @@ public class MultiMapTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("put", multiMapName));
                         }
-                        MultiMap<String, HazelcastJsonValue> multiMap = client.getMultiMap(multiMapName);
+                        MultiMap<String, HazelcastJsonValue> multiMap = client().getMultiMap(multiMapName);
                         HazelcastJsonValue hzValue = JsonSerializer.toHazelcastJson(value);
                         boolean added = multiMap.put(key, hzValue);
                         return textResult(String.format("Added value for key '%s' in multimap '%s': %s", key, multiMapName, added ? "success" : "failed"));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "multimap_put", client));
+                        return errorResult(ErrorTranslator.translate(e, "multimap_put", clientSupplier));
                     }
                 }
         );
@@ -108,7 +121,7 @@ public class MultiMapTools {
                         if (!accessController.isMultiMapAccessible(multiMapName)) {
                             return errorResult(accessController.getDenialMessage("get", multiMapName));
                         }
-                        MultiMap<String, Object> multiMap = client.getMultiMap(multiMapName);
+                        MultiMap<String, Object> multiMap = client().getMultiMap(multiMapName);
                         Collection<Object> values = multiMap.get(key);
                         List<Object> jsonValues = values.stream()
                                 .map(JsonSerializer::toJson)
@@ -119,7 +132,7 @@ public class MultiMapTools {
                                 "count", jsonValues.size(),
                                 "values", jsonValues)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "multimap_get", client));
+                        return errorResult(ErrorTranslator.translate(e, "multimap_get", clientSupplier));
                     }
                 }
         );
@@ -152,7 +165,7 @@ public class MultiMapTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("remove", multiMapName));
                         }
-                        MultiMap<String, Object> multiMap = client.getMultiMap(multiMapName);
+                        MultiMap<String, Object> multiMap = client().getMultiMap(multiMapName);
                         if (value != null) {
                             HazelcastJsonValue hzValue = JsonSerializer.toHazelcastJson(value);
                             boolean removed = multiMap.remove(key, hzValue);
@@ -169,7 +182,7 @@ public class MultiMapTools {
                                     "removedValues", jsonValues)));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "multimap_remove", client));
+                        return errorResult(ErrorTranslator.translate(e, "multimap_remove", clientSupplier));
                     }
                 }
         );
@@ -197,7 +210,7 @@ public class MultiMapTools {
                         if (!accessController.isMultiMapAccessible(multiMapName)) {
                             return errorResult(accessController.getDenialMessage("get", multiMapName));
                         }
-                        MultiMap<String, Object> multiMap = client.getMultiMap(multiMapName);
+                        MultiMap<String, Object> multiMap = client().getMultiMap(multiMapName);
                         Set<String> allKeys = multiMap.keySet();
                         List<String> keys = allKeys.stream().limit(limit).collect(Collectors.toList());
                         return textResult(JsonSerializer.toJsonString(Map.of(
@@ -207,7 +220,7 @@ public class MultiMapTools {
                                 "limit", limit,
                                 "keys", keys)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "multimap_keys", client));
+                        return errorResult(ErrorTranslator.translate(e, "multimap_keys", clientSupplier));
                     }
                 }
         );
@@ -235,7 +248,7 @@ public class MultiMapTools {
                         if (!accessController.isMultiMapAccessible(multiMapName)) {
                             return errorResult(accessController.getDenialMessage("get", multiMapName));
                         }
-                        MultiMap<String, Object> multiMap = client.getMultiMap(multiMapName);
+                        MultiMap<String, Object> multiMap = client().getMultiMap(multiMapName);
                         int totalSize = multiMap.size();
                         List<Object> values = multiMap.values().stream()
                                 .limit(limit)
@@ -248,7 +261,7 @@ public class MultiMapTools {
                                 "limit", limit,
                                 "values", values)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "multimap_values", client));
+                        return errorResult(ErrorTranslator.translate(e, "multimap_values", clientSupplier));
                     }
                 }
         );
@@ -274,10 +287,10 @@ public class MultiMapTools {
                         if (!accessController.isMultiMapAccessible(multiMapName)) {
                             return errorResult(accessController.getDenialMessage("get", multiMapName));
                         }
-                        MultiMap<String, Object> multiMap = client.getMultiMap(multiMapName);
+                        MultiMap<String, Object> multiMap = client().getMultiMap(multiMapName);
                         return textResult(String.format("MultiMap '%s' contains %d entries", multiMapName, multiMap.size()));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "multimap_size", client));
+                        return errorResult(ErrorTranslator.translate(e, "multimap_size", clientSupplier));
                     }
                 }
         );
@@ -305,11 +318,11 @@ public class MultiMapTools {
                         if (!accessController.isMultiMapAccessible(multiMapName)) {
                             return errorResult(accessController.getDenialMessage("get", multiMapName));
                         }
-                        MultiMap<String, Object> multiMap = client.getMultiMap(multiMapName);
+                        MultiMap<String, Object> multiMap = client().getMultiMap(multiMapName);
                         int count = multiMap.valueCount(key);
                         return textResult(String.format("Key '%s' in multimap '%s' has %d values", key, multiMapName, count));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "multimap_value_count", client));
+                        return errorResult(ErrorTranslator.translate(e, "multimap_value_count", clientSupplier));
                     }
                 }
         );

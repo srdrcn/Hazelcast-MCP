@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * MCP Tool implementation for Hazelcast Topic operations.
@@ -25,12 +26,24 @@ public class TopicTools {
     private static final Logger logger = LoggerFactory.getLogger(TopicTools.class);
     private static final JacksonMcpJsonMapper JSON_MAPPER = new JacksonMcpJsonMapper(new ObjectMapper());
 
-    private final HazelcastInstance client;
+    private final Supplier<HazelcastInstance> clientSupplier;
     private final AccessController accessController;
 
     public TopicTools(HazelcastInstance client, AccessController accessController) {
-        this.client = client;
+        this(() -> client, accessController);
+    }
+
+    /**
+     * @param clientSupplier resolves the cluster connection on each call, so the tools can be
+     *                       created before (or without) the cluster being reachable
+     */
+    public TopicTools(Supplier<HazelcastInstance> clientSupplier, AccessController accessController) {
+        this.clientSupplier = clientSupplier;
         this.accessController = accessController;
+    }
+
+    private HazelcastInstance client() {
+        return clientSupplier.get();
     }
 
     public List<McpServerFeatures.SyncToolSpecification> getToolSpecifications() {
@@ -65,11 +78,11 @@ public class TopicTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("publish", topicName));
                         }
-                        ITopic<Object> topic = client.getTopic(topicName);
+                        ITopic<Object> topic = client().getTopic(topicName);
                         topic.publish(JsonSerializer.toHazelcastJson(message));
                         return textResult(String.format("Published message to topic '%s'", topicName));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "topic_publish", client));
+                        return errorResult(ErrorTranslator.translate(e, "topic_publish", clientSupplier));
                     }
                 }
         );
@@ -95,7 +108,7 @@ public class TopicTools {
                         if (!accessController.isTopicAccessible(topicName)) {
                             return errorResult(accessController.getDenialMessage("get", topicName));
                         }
-                        ITopic<Object> topic = client.getTopic(topicName);
+                        ITopic<Object> topic = client().getTopic(topicName);
                         try {
                             Object stats = topic.getLocalTopicStats();
                             Map<String, Object> info = new LinkedHashMap<>();
@@ -114,7 +127,7 @@ public class TopicTools {
                             return textResult(JsonSerializer.toJsonString(info));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "topic_info", client));
+                        return errorResult(ErrorTranslator.translate(e, "topic_info", clientSupplier));
                     }
                 }
         );

@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Method;
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * MCP Tool implementations for Hazelcast VectorCollection operations (P0-3).
@@ -29,7 +30,7 @@ public class VectorTools {
     private static final Logger logger = LoggerFactory.getLogger(VectorTools.class);
     private static final JacksonMcpJsonMapper JSON_MAPPER = new JacksonMcpJsonMapper(new ObjectMapper());
 
-    private final HazelcastInstance client;
+    private final Supplier<HazelcastInstance> clientSupplier;
     private final AccessController accessController;
     private final boolean vectorModuleAvailable;
 
@@ -41,9 +42,21 @@ public class VectorTools {
     private Class<?> searchResultClass;
 
     public VectorTools(HazelcastInstance client, AccessController accessController) {
-        this.client = client;
+        this(() -> client, accessController);
+    }
+
+    /**
+     * @param clientSupplier resolves the cluster connection on each call, so the tools can be
+     *                       created before (or without) the cluster being reachable
+     */
+    public VectorTools(Supplier<HazelcastInstance> clientSupplier, AccessController accessController) {
+        this.clientSupplier = clientSupplier;
         this.accessController = accessController;
         this.vectorModuleAvailable = initVectorReflection();
+    }
+
+    private HazelcastInstance client() {
+        return clientSupplier.get();
     }
 
     public List<McpServerFeatures.SyncToolSpecification> getToolSpecifications() {
@@ -89,7 +102,7 @@ public class VectorTools {
                     try {
                         return doVectorSearch(collectionName, args);
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "vector_search", client));
+                        return errorResult(ErrorTranslator.translate(e, "vector_search", clientSupplier));
                     }
                 }
         );
@@ -126,7 +139,7 @@ public class VectorTools {
                     try {
                         return doVectorPut(args);
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "vector_put", client));
+                        return errorResult(ErrorTranslator.translate(e, "vector_put", clientSupplier));
                     }
                 }
         );
@@ -153,7 +166,7 @@ public class VectorTools {
                     try {
                         return doVectorGet(args);
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "vector_get", client));
+                        return errorResult(ErrorTranslator.translate(e, "vector_get", clientSupplier));
                     }
                 }
         );
@@ -183,7 +196,7 @@ public class VectorTools {
                     try {
                         return doVectorDelete(args);
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "vector_delete", client));
+                        return errorResult(ErrorTranslator.translate(e, "vector_delete", clientSupplier));
                     }
                 }
         );
@@ -374,7 +387,7 @@ public class VectorTools {
     private Object getVectorCollection(String name) throws Exception {
         Method getCollection = vectorCollectionClass.getMethod("getCollection",
                 HazelcastInstance.class, String.class);
-        return getCollection.invoke(null, client, name);
+        return getCollection.invoke(null, client(), name);
     }
 
     /**

@@ -18,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * MCP Tool implementation for Hazelcast SQL query execution (P0-2).
@@ -29,12 +30,24 @@ public class SqlTools {
     private static final int DEFAULT_PAGE_SIZE = 100;
     private static final JacksonMcpJsonMapper JSON_MAPPER = new JacksonMcpJsonMapper(new ObjectMapper());
 
-    private final HazelcastInstance client;
+    private final Supplier<HazelcastInstance> clientSupplier;
     private final AccessController accessController;
 
     public SqlTools(HazelcastInstance client, AccessController accessController) {
-        this.client = client;
+        this(() -> client, accessController);
+    }
+
+    /**
+     * @param clientSupplier resolves the cluster connection on each call, so the tools can be
+     *                       created before (or without) the cluster being reachable
+     */
+    public SqlTools(Supplier<HazelcastInstance> clientSupplier, AccessController accessController) {
+        this.clientSupplier = clientSupplier;
         this.accessController = accessController;
+    }
+
+    private HazelcastInstance client() {
+        return clientSupplier.get();
     }
 
     public List<McpServerFeatures.SyncToolSpecification> getToolSpecifications() {
@@ -100,7 +113,7 @@ public class SqlTools {
                             statement.addParameter(param);
                         }
 
-                        try (SqlResult result = client.getSql().execute(statement)) {
+                        try (SqlResult result = client().getSql().execute(statement)) {
                             if (result.updateCount() >= 0) {
                                 // DML statement (INSERT, UPDATE, DELETE)
                                 return textResult(String.format("Query executed successfully. Rows affected: %d",
@@ -136,7 +149,7 @@ public class SqlTools {
                             return textResult(JsonSerializer.toJsonString(response));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "sql_execute", client));
+                        return errorResult(ErrorTranslator.translate(e, "sql_execute", clientSupplier));
                     }
                 }
         );
@@ -192,11 +205,11 @@ public class SqlTools {
                                 mappingName, mapName, keyFormat, valueFormat
                         );
 
-                        try (SqlResult result = client.getSql().execute(sql)) {
+                        try (SqlResult result = client().getSql().execute(sql)) {
                             return textResult(String.format("Mapping created successfully.%nSQL: %s", sql));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "sql_create_mapping", client));
+                        return errorResult(ErrorTranslator.translate(e, "sql_create_mapping", clientSupplier));
                     }
                 }
         );
@@ -234,11 +247,11 @@ public class SqlTools {
 
                         String sql = String.format("DROP MAPPING IF EXISTS \"%s\"", mappingName);
 
-                        try (SqlResult result = client.getSql().execute(sql)) {
+                        try (SqlResult result = client().getSql().execute(sql)) {
                             return textResult(String.format("Mapping dropped successfully.%nSQL: %s", sql));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "sql_drop_mapping", client));
+                        return errorResult(ErrorTranslator.translate(e, "sql_drop_mapping", clientSupplier));
                     }
                 }
         );
@@ -261,7 +274,7 @@ public class SqlTools {
                             return errorResult(accessController.getDenialMessage("sql", ""));
                         }
 
-                        try (SqlResult result = client.getSql().execute("SHOW MAPPINGS")) {
+                        try (SqlResult result = client().getSql().execute("SHOW MAPPINGS")) {
                             List<String> mappings = new ArrayList<>();
                             for (SqlRow row : result) {
                                 String mappingName = row.getObject(0).toString();
@@ -270,7 +283,7 @@ public class SqlTools {
                             return textResult(JsonSerializer.toJsonString(mappings));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "sql_show_mappings", client));
+                        return errorResult(ErrorTranslator.translate(e, "sql_show_mappings", clientSupplier));
                     }
                 }
         );

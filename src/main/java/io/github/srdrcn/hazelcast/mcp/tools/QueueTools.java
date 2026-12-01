@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * MCP Tool implementations for Hazelcast IQueue operations.
@@ -25,12 +26,24 @@ public class QueueTools {
     private static final Logger logger = LoggerFactory.getLogger(QueueTools.class);
     private static final JacksonMcpJsonMapper JSON_MAPPER = new JacksonMcpJsonMapper(new ObjectMapper());
 
-    private final HazelcastInstance client;
+    private final Supplier<HazelcastInstance> clientSupplier;
     private final AccessController accessController;
 
     public QueueTools(HazelcastInstance client, AccessController accessController) {
-        this.client = client;
+        this(() -> client, accessController);
+    }
+
+    /**
+     * @param clientSupplier resolves the cluster connection on each call, so the tools can be
+     *                       created before (or without) the cluster being reachable
+     */
+    public QueueTools(Supplier<HazelcastInstance> clientSupplier, AccessController accessController) {
+        this.clientSupplier = clientSupplier;
         this.accessController = accessController;
+    }
+
+    private HazelcastInstance client() {
+        return clientSupplier.get();
     }
 
     public List<McpServerFeatures.SyncToolSpecification> getToolSpecifications() {
@@ -69,7 +82,7 @@ public class QueueTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("offer", queueName));
                         }
-                        IQueue<Object> queue = client.getQueue(queueName);
+                        IQueue<Object> queue = client().getQueue(queueName);
                         Object hzValue = JsonSerializer.toHazelcastJson(value);
                         boolean success = queue.offer(hzValue);
                         if (success) {
@@ -78,7 +91,7 @@ public class QueueTools {
                             return textResult(String.format("Failed to add item to queue '%s' (queue may be full)", queueName));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "queue_offer", client));
+                        return errorResult(ErrorTranslator.translate(e, "queue_offer", clientSupplier));
                     }
                 }
         );
@@ -107,7 +120,7 @@ public class QueueTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("poll", queueName));
                         }
-                        IQueue<Object> queue = client.getQueue(queueName);
+                        IQueue<Object> queue = client().getQueue(queueName);
                         Object value = queue.poll();
                         if (value != null) {
                             Object jsonValue = JsonSerializer.toJson(value);
@@ -118,7 +131,7 @@ public class QueueTools {
                             return textResult(String.format("Queue '%s' is empty", queueName));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "queue_poll", client));
+                        return errorResult(ErrorTranslator.translate(e, "queue_poll", clientSupplier));
                     }
                 }
         );
@@ -144,7 +157,7 @@ public class QueueTools {
                         if (!accessController.isQueueAccessible(queueName)) {
                             return errorResult(accessController.getDenialMessage("get", queueName));
                         }
-                        IQueue<Object> queue = client.getQueue(queueName);
+                        IQueue<Object> queue = client().getQueue(queueName);
                         Object value = queue.peek();
                         if (value != null) {
                             Object jsonValue = JsonSerializer.toJson(value);
@@ -155,7 +168,7 @@ public class QueueTools {
                             return textResult(String.format("Queue '%s' is empty", queueName));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "queue_peek", client));
+                        return errorResult(ErrorTranslator.translate(e, "queue_peek", clientSupplier));
                     }
                 }
         );
@@ -181,10 +194,10 @@ public class QueueTools {
                         if (!accessController.isQueueAccessible(queueName)) {
                             return errorResult(accessController.getDenialMessage("get", queueName));
                         }
-                        IQueue<Object> queue = client.getQueue(queueName);
+                        IQueue<Object> queue = client().getQueue(queueName);
                         return textResult(String.format("Queue '%s' contains %d elements", queueName, queue.size()));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "queue_size", client));
+                        return errorResult(ErrorTranslator.translate(e, "queue_size", clientSupplier));
                     }
                 }
         );
@@ -215,7 +228,7 @@ public class QueueTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("drain", queueName));
                         }
-                        IQueue<Object> queue = client.getQueue(queueName);
+                        IQueue<Object> queue = client().getQueue(queueName);
                         List<Object> drained = new ArrayList<>();
                         queue.drainTo(drained, maxElements);
                         List<Object> jsonDrained = new ArrayList<>();
@@ -228,7 +241,7 @@ public class QueueTools {
                                 "maxElements", maxElements,
                                 "items", jsonDrained)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "queue_drain", client));
+                        return errorResult(ErrorTranslator.translate(e, "queue_drain", clientSupplier));
                     }
                 }
         );
@@ -263,12 +276,12 @@ public class QueueTools {
                             return errorResult("Safety check: set 'confirm: true' to clear all items from queue '"
                                     + queueName + "'. This operation cannot be undone.");
                         }
-                        IQueue<Object> queue = client.getQueue(queueName);
+                        IQueue<Object> queue = client().getQueue(queueName);
                         int sizeBefore = queue.size();
                         queue.clear();
                         return textResult(String.format("Cleared queue '%s'. Removed %d items.", queueName, sizeBefore));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "queue_clear", client));
+                        return errorResult(ErrorTranslator.translate(e, "queue_clear", clientSupplier));
                     }
                 }
         );

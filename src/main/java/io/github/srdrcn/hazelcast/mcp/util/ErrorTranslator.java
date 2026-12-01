@@ -4,6 +4,7 @@ import com.hazelcast.core.HazelcastInstance;
 import com.hazelcast.core.DistributedObject;
 
 import java.util.Collection;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -16,11 +17,20 @@ public class ErrorTranslator {
      * Translate a Hazelcast exception into an actionable error message.
      */
     public static String translate(Exception e, String context, HazelcastInstance client) {
+        return translate(e, context, (Supplier<HazelcastInstance>) () -> client);
+    }
+
+    /**
+     * As {@link #translate(Exception, String, HazelcastInstance)}, but the client is only looked up
+     * if the message needs it (listing the available structures). If the cluster is not reachable at
+     * that moment the listing is simply omitted.
+     */
+    public static String translate(Exception e, String context, Supplier<HazelcastInstance> clientSupplier) {
         String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
 
         // Map not found
         if (message.contains("does not exist") || message.contains("not found")) {
-            String availableStructures = getAvailableStructures(client);
+            String availableStructures = getAvailableStructures(clientSupplier);
             return String.format("%s: '%s' not found. Available data structures: %s",
                     context, extractName(message), availableStructures);
         }
@@ -58,8 +68,12 @@ public class ErrorTranslator {
      * Get a summary of available distributed objects for helpful error messages.
      */
     public static String getAvailableStructures(HazelcastInstance client) {
+        return getAvailableStructures((Supplier<HazelcastInstance>) () -> client);
+    }
+
+    private static String getAvailableStructures(Supplier<HazelcastInstance> clientSupplier) {
         try {
-            Collection<DistributedObject> objects = client.getDistributedObjects();
+            Collection<DistributedObject> objects = clientSupplier.get().getDistributedObjects();
             if (objects.isEmpty()) {
                 return "(no data structures found)";
             }

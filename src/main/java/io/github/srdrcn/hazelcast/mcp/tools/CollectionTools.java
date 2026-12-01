@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -29,12 +30,24 @@ public class CollectionTools {
     private static final Logger logger = LoggerFactory.getLogger(CollectionTools.class);
     private static final JacksonMcpJsonMapper JSON_MAPPER = new JacksonMcpJsonMapper(new ObjectMapper());
 
-    private final HazelcastInstance client;
+    private final Supplier<HazelcastInstance> clientSupplier;
     private final AccessController accessController;
 
     public CollectionTools(HazelcastInstance client, AccessController accessController) {
-        this.client = client;
+        this(() -> client, accessController);
+    }
+
+    /**
+     * @param clientSupplier resolves the cluster connection on each call, so the tools can be
+     *                       created before (or without) the cluster being reachable
+     */
+    public CollectionTools(Supplier<HazelcastInstance> clientSupplier, AccessController accessController) {
+        this.clientSupplier = clientSupplier;
         this.accessController = accessController;
+    }
+
+    private HazelcastInstance client() {
+        return clientSupplier.get();
     }
 
     public List<McpServerFeatures.SyncToolSpecification> getToolSpecifications() {
@@ -81,7 +94,7 @@ public class CollectionTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("add", listName));
                         }
-                        IList<HazelcastJsonValue> list = client.getList(listName);
+                        IList<HazelcastJsonValue> list = client().getList(listName);
                         HazelcastJsonValue hzValue = JsonSerializer.toHazelcastJson(value);
                         if (index != null) {
                             list.add(index, hzValue);
@@ -91,7 +104,7 @@ public class CollectionTools {
                             return textResult(String.format("Added value to list '%s': %s", listName, added ? "success" : "failed"));
                         }
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "list_add", client));
+                        return errorResult(ErrorTranslator.translate(e, "list_add", clientSupplier));
                     }
                 }
         );
@@ -119,7 +132,7 @@ public class CollectionTools {
                         if (!accessController.isListAccessible(listName)) {
                             return errorResult(accessController.getDenialMessage("get", listName));
                         }
-                        IList<Object> list = client.getList(listName);
+                        IList<Object> list = client().getList(listName);
                         Object value = list.get(index);
                         Object jsonValue = JsonSerializer.toJson(value);
                         return textResult(JsonSerializer.toJsonString(Map.of(
@@ -129,7 +142,7 @@ public class CollectionTools {
                     } catch (IndexOutOfBoundsException e) {
                         return errorResult(String.format("Index %d out of bounds for list '%s'", index, listName));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "list_get", client));
+                        return errorResult(ErrorTranslator.translate(e, "list_get", clientSupplier));
                     }
                 }
         );
@@ -160,7 +173,7 @@ public class CollectionTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("remove", listName));
                         }
-                        IList<Object> list = client.getList(listName);
+                        IList<Object> list = client().getList(listName);
                         Object removed = list.remove(index);
                         Object jsonValue = JsonSerializer.toJson(removed);
                         return textResult(JsonSerializer.toJsonString(Map.of(
@@ -170,7 +183,7 @@ public class CollectionTools {
                     } catch (IndexOutOfBoundsException e) {
                         return errorResult(String.format("Index %d out of bounds for list '%s'", index, listName));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "list_remove", client));
+                        return errorResult(ErrorTranslator.translate(e, "list_remove", clientSupplier));
                     }
                 }
         );
@@ -196,10 +209,10 @@ public class CollectionTools {
                         if (!accessController.isListAccessible(listName)) {
                             return errorResult(accessController.getDenialMessage("get", listName));
                         }
-                        IList<Object> list = client.getList(listName);
+                        IList<Object> list = client().getList(listName);
                         return textResult(String.format("List '%s' contains %d items", listName, list.size()));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "list_size", client));
+                        return errorResult(ErrorTranslator.translate(e, "list_size", clientSupplier));
                     }
                 }
         );
@@ -229,7 +242,7 @@ public class CollectionTools {
                         if (!accessController.isListAccessible(listName)) {
                             return errorResult(accessController.getDenialMessage("get", listName));
                         }
-                        IList<Object> list = client.getList(listName);
+                        IList<Object> list = client().getList(listName);
                         List<Object> sublist = list.subList(fromIndex, toIndex);
                         List<Object> jsonValues = sublist.stream()
                                 .map(JsonSerializer::toJson)
@@ -243,7 +256,7 @@ public class CollectionTools {
                     } catch (IndexOutOfBoundsException e) {
                         return errorResult(String.format("Invalid range [%d, %d) for list '%s'", fromIndex, toIndex, listName));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "list_sublist", client));
+                        return errorResult(ErrorTranslator.translate(e, "list_sublist", clientSupplier));
                     }
                 }
         );
@@ -276,12 +289,12 @@ public class CollectionTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("add", setName));
                         }
-                        ISet<HazelcastJsonValue> set = client.getSet(setName);
+                        ISet<HazelcastJsonValue> set = client().getSet(setName);
                         HazelcastJsonValue hzValue = JsonSerializer.toHazelcastJson(value);
                         boolean added = set.add(hzValue);
                         return textResult(String.format("Added value to set '%s': %s", setName, added ? "new" : "already exists"));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "set_add", client));
+                        return errorResult(ErrorTranslator.translate(e, "set_add", clientSupplier));
                     }
                 }
         );
@@ -312,12 +325,12 @@ public class CollectionTools {
                         if (!accessController.isWriteAllowed()) {
                             return errorResult(accessController.getDenialMessage("remove", setName));
                         }
-                        ISet<HazelcastJsonValue> set = client.getSet(setName);
+                        ISet<HazelcastJsonValue> set = client().getSet(setName);
                         HazelcastJsonValue hzValue = JsonSerializer.toHazelcastJson(value);
                         boolean removed = set.remove(hzValue);
                         return textResult(String.format("Removed value from set '%s': %s", setName, removed ? "success" : "not found"));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "set_remove", client));
+                        return errorResult(ErrorTranslator.translate(e, "set_remove", clientSupplier));
                     }
                 }
         );
@@ -345,12 +358,12 @@ public class CollectionTools {
                         if (!accessController.isSetAccessible(setName)) {
                             return errorResult(accessController.getDenialMessage("get", setName));
                         }
-                        ISet<HazelcastJsonValue> set = client.getSet(setName);
+                        ISet<HazelcastJsonValue> set = client().getSet(setName);
                         HazelcastJsonValue hzValue = JsonSerializer.toHazelcastJson(value);
                         boolean contains = set.contains(hzValue);
                         return textResult(String.format("Value %s in set '%s'", contains ? "EXISTS" : "DOES NOT EXIST", setName));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "set_contains", client));
+                        return errorResult(ErrorTranslator.translate(e, "set_contains", clientSupplier));
                     }
                 }
         );
@@ -376,10 +389,10 @@ public class CollectionTools {
                         if (!accessController.isSetAccessible(setName)) {
                             return errorResult(accessController.getDenialMessage("get", setName));
                         }
-                        ISet<Object> set = client.getSet(setName);
+                        ISet<Object> set = client().getSet(setName);
                         return textResult(String.format("Set '%s' contains %d items", setName, set.size()));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "set_size", client));
+                        return errorResult(ErrorTranslator.translate(e, "set_size", clientSupplier));
                     }
                 }
         );
@@ -407,7 +420,7 @@ public class CollectionTools {
                         if (!accessController.isSetAccessible(setName)) {
                             return errorResult(accessController.getDenialMessage("get", setName));
                         }
-                        ISet<Object> set = client.getSet(setName);
+                        ISet<Object> set = client().getSet(setName);
                         int totalSize = set.size();
                         List<Object> values = set.stream()
                                 .limit(limit)
@@ -420,7 +433,7 @@ public class CollectionTools {
                                 "limit", limit,
                                 "items", values)));
                     } catch (Exception e) {
-                        return errorResult(ErrorTranslator.translate(e, "set_get_all", client));
+                        return errorResult(ErrorTranslator.translate(e, "set_get_all", clientSupplier));
                     }
                 }
         );
