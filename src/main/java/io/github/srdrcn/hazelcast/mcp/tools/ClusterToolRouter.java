@@ -143,11 +143,18 @@ public class ClusterToolRouter {
             return rejected(toolName, cluster, target, "cluster_unavailable", start, exchange, e.getMessage());
         }
 
-        // Now the member version is known for certain.
+        // Now the member version is known, and it decides. A tool never runs on a cluster whose
+        // version could not be read: without it the capability check would be a guess.
         support = CapabilityRules.evaluate(capability, connection, clientFeatures);
         if (support.isUnsupported()) {
             return rejected(toolName, cluster, target, "unsupported", start, exchange,
                     unsupported(toolName, connection, support));
+        }
+        if (!support.isSupported()) {
+            return rejected(toolName, cluster, target, "version_unknown", start, exchange,
+                    "Cluster '" + cluster + "' is connected, but the version of its members is not known yet, "
+                            + "so it cannot be decided whether '" + toolName + "' is supported there. "
+                            + "Try again in a moment.");
         }
 
         CallToolResult result;

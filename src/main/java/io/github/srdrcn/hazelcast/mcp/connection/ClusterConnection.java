@@ -13,6 +13,7 @@ import io.github.srdrcn.hazelcast.mcp.config.Secret;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.LongSupplier;
@@ -60,6 +61,8 @@ public class ClusterConnection implements AutoCloseable {
     private volatile String lastError;
     private volatile MemberVersion lastKnownVersion;
     private volatile boolean closed;
+    /** How long connect() waits for the first member list; shortened in tests. */
+    Duration memberListWait;
 
     public ClusterConnection(ClusterSettings settings, ClientFeatures clientFeatures, ClientFactory clientFactory) {
         this(settings, clientFeatures, clientFactory, System::nanoTime);
@@ -72,6 +75,8 @@ public class ClusterConnection implements AutoCloseable {
         this.clientFeatures = clientFeatures;
         this.clientFactory = clientFactory;
         this.nanoClock = nanoClock;
+        Duration cap = Duration.ofSeconds(10);
+        this.memberListWait = settings.connectTimeout().compareTo(cap) < 0 ? settings.connectTimeout() : cap;
     }
 
     public String id() {
@@ -157,6 +162,7 @@ public class ClusterConnection implements AutoCloseable {
                 ClientConfig config = ClientConfigFactory.build(settings);
                 config.addListenerConfig(new ListenerConfig(newLink));
                 HazelcastInstance created = clientFactory.create(config);
+                awaitMemberList(created);
                 newLink.connected = true;
                 link = newLink;
                 client = created;
@@ -172,6 +178,35 @@ public class ClusterConnection implements AutoCloseable {
             } finally {
                 // The retry interval is a pause between attempts, so it counts from the end of this one.
                 lastAttemptNanos = nanoClock.getAsLong();
+            }
+        }
+    }
+
+    /**
+     * The client can return from its constructor a moment before the member list has arrived.
+     * The member version drives the capability checks, so wait (briefly, bounded) until at least
+     * one member is visible instead of reporting a connected cluster with an unknown version.
+     */
+    private void awaitMemberList(HazelcastInstance created) {
+        long deadline = System.nanoTime() + memberListWait.toNanos();
+        while (true) {
+            try {
+                if (!created.getCluster().getMembers().isEmpty()) {
+                    return;
+                }
+            } catch (RuntimeException e) {
+                return;
+            }
+            if (System.nanoTime() >= deadline) {
+                logger.warn("Cluster '{}' is connected but no member is visible yet; its version is unknown "
+                        + "until the member list arrives", settings.id());
+                return;
+            }
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
             }
         }
     }

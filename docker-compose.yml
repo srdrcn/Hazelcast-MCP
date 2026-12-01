@@ -1,30 +1,23 @@
 # =============================================================================
-# Hazelcast MCP Server — Docker Compose Developer Quickstart
+# Hazelcast MCP Server — Docker Compose developer quickstart
 # =============================================================================
 #
-# Quick start:
-#   docker compose up
+#   HAZELCAST_MCP_TRANSPORT=http docker compose up --build
+#   → MCP Streamable HTTP endpoint at http://localhost:3000/mcp
 #
-# This brings up:
-#   1. A single-node Hazelcast cluster (Jet/SQL enabled, as in the stock image)
-#   2. The MCP server connected to Hazelcast, ready for AI agent integration
+# Brings up two single-member Hazelcast clusters of different versions (5.3 and
+# 5.7) and one MCP server connected to both. The cluster "legacy" is read-only
+# (the default), the cluster "current" has writes enabled.
 #
-# Streamable HTTP mode (network-accessible MCP):
-#   HAZELCAST_MCP_TRANSPORT=sse docker compose up
-#   → MCP Streamable HTTP endpoint available at http://localhost:3000/mcp
-#
+# The endpoint has no authentication: it is published on 127.0.0.1 only.
 # =============================================================================
 
 services:
 
-  # --- Hazelcast single node ---
-  hazelcast:
-    image: hazelcast/hazelcast:5.6
-    container_name: hazelcast
-    ports:
-      - "5701:5701"
+  hazelcast-53:
+    image: hazelcast/hazelcast:5.3.8
     environment:
-      HZ_CLUSTERNAME: dev
+      HZ_CLUSTERNAME: legacy
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:5701/hazelcast/health/ready || exit 1"]
       interval: 5s
@@ -34,20 +27,33 @@ services:
     networks:
       - hazelcast-net
 
-  # --- MCP Server ---
+  hazelcast-57:
+    image: hazelcast/hazelcast:5.7.0
+    environment:
+      HZ_CLUSTERNAME: current
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:5701/hazelcast/health/ready || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - hazelcast-net
+
   mcp-server:
     build: .
     container_name: hazelcast-mcp-server
-    depends_on:
-      hazelcast:
-        condition: service_healthy
+    # No depends_on: the server starts whether or not the clusters are up and keeps retrying.
     environment:
-      HAZELCAST_MCP_CLUSTER_NAME: dev
-      HAZELCAST_MCP_CLUSTER_MEMBERS: hazelcast:5701
+      HAZELCAST_MCP_CONFIG: /config/hazelcast-mcp.yaml
       HAZELCAST_MCP_TRANSPORT: ${HAZELCAST_MCP_TRANSPORT:-stdio}
-      JAVA_OPTS: "-Xmx512m"
+    volumes:
+      - ./docker/hazelcast-mcp-compose.yaml:/config/hazelcast-mcp.yaml:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     stdin_open: true
     tty: true
     networks:

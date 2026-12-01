@@ -1,9 +1,15 @@
 # =============================================================================
-# Hazelcast MCP Server — Multi-stage Docker Build
+# Hazelcast MCP Server — multi-stage container build
 # =============================================================================
 # Build:  docker build -t hazelcast-mcp-server .
-# Run:    docker run -it hazelcast-mcp-server
-# SSE:    docker run -p 3000:3000 -e HAZELCAST_MCP_TRANSPORT=sse hazelcast-mcp-server
+# Run:    docker run -i hazelcast-mcp-server                               (stdio)
+#         docker run -p 3000:3000 -e HAZELCAST_MCP_TRANSPORT=http hazelcast-mcp-server
+# Config: mount your own file and point HAZELCAST_MCP_CONFIG at it, e.g.
+#         docker run -v $PWD/hazelcast-mcp.yaml:/config/hazelcast-mcp.yaml:ro \
+#                    -e HAZELCAST_MCP_CONFIG=/config/hazelcast-mcp.yaml ...
+#
+# The image runs as a non-root user, needs no writable file system and works
+# with an arbitrary user id (OpenShift restricted SCC).
 # =============================================================================
 
 # --- Stage 1: Build ---
@@ -12,11 +18,9 @@ WORKDIR /build
 
 # Cache Maven dependencies first (layer caching optimization)
 COPY pom.xml .
-COPY .mvn .mvn
-COPY mvnw .
-RUN mvn dependency:go-offline -B 2>/dev/null || true
+RUN mvn dependency:go-offline -B -q 2>/dev/null || true
 
-# Copy source and build fat JAR
+# Copy source and build fat JAR (tests run in CI, not in the image build)
 COPY src src
 RUN mvn clean package -DskipTests -B -q
 
@@ -29,16 +33,20 @@ LABEL org.opencontainers.image.licenses="Apache-2.0"
 
 WORKDIR /app
 
-# Copy fat JAR from build stage
-COPY --from=builder /build/target/hazelcast-mcp-server-*-SNAPSHOT.jar hazelcast-mcp-server.jar
-
-# Default config (can be overridden via volume mount or env vars)
+# Fat JAR and the default configuration, readable by any user id in the root group
+COPY --from=builder /build/target/hazelcast-mcp-server-*-SNAPSHOT.jar /app/hazelcast-mcp-server.jar
 COPY docker/hazelcast-mcp-docker.yaml /app/hazelcast-mcp.yaml
+COPY LICENSE NOTICE /app/
+RUN chgrp -R 0 /app && chmod -R g=u /app
 
-# SSE/HTTP port (only used when HAZELCAST_MCP_TRANSPORT=sse)
-EXPOSE 3000
+# HTTP port of the bundled configuration (3000) and of the OpenShift example (8080)
+EXPOSE 3000 8080
 
-# JVM tuning defaults
-ENV JAVA_OPTS="-Xmx512m -Xms256m"
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError" \
+    HAZELCAST_MCP_CONFIG="/app/hazelcast-mcp.yaml"
 
-ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar hazelcast-mcp-server.jar /app/hazelcast-mcp.yaml"]
+# Any non-root uid works; OpenShift replaces it with an arbitrary one from the project's range
+USER 1001
+
+# Console-only logging: nothing is written into the container file system
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -Dlogback.configurationFile=logback-console.xml -jar /app/hazelcast-mcp-server.jar \"$HAZELCAST_MCP_CONFIG\""]

@@ -1,0 +1,30 @@
+# The MCP HTTP endpoint has no authentication of its own, so the network is the access control:
+# only pods that carry the label below (your chat backend, an MCP gateway) may connect.
+# Adjust the selectors to your environment before applying.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hazelcast-mcp-server-ingress
+  labels:
+    app.kubernetes.io/name: hazelcast-mcp-server
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hazelcast-mcp-server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              hazelcast-mcp-client: "true"
+        # To allow clients from another namespace, add for example:
+        # - namespaceSelector:
+        #     matchLabels:
+        #       kubernetes.io/metadata.name: chat-backend
+        #   podSelector:
+        #     matchLabels:
+        #       hazelcast-mcp-client: "true"
+      ports:
+        - protocol: TCP
+          port: 8080

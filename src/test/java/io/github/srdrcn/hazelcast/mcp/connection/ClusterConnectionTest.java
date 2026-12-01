@@ -112,6 +112,39 @@ public class ClusterConnectionTest {
     }
 
     @Test
+    void connectWaitsForTheMemberListSoThatTheVersionIsKnown() {
+        // Like the real client: the member list arrives a moment after the client was created.
+        FakeFactory factory = new FakeFactory();
+        ClientFactory lateMembers = config -> {
+            HazelcastInstance client = factory.create(config);
+            Set<Member> real = client.getCluster().getMembers();
+            java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+            when(client.getCluster().getMembers()).thenAnswer(invocation ->
+                    calls.incrementAndGet() <= 3 ? Set.of() : real);
+            return client;
+        };
+        ClusterConnection connection = new ClusterConnection(settings(), COMMUNITY, lateMembers);
+
+        assertTrue(connection.connect());
+
+        assertEquals("5.3.8", connection.memberVersion().orElseThrow().toString());
+        assertEquals(1, connection.memberCount());
+    }
+
+    @Test
+    void aClusterWhoseMembersNeverShowUpStaysConnectedWithAnUnknownVersion() {
+        FakeFactory factory = new FakeFactory();
+        factory.memberVersions = new String[0];
+        ClusterConnection connection = new ClusterConnection(settings(), COMMUNITY, factory);
+        connection.memberListWait = java.time.Duration.ofMillis(100);
+
+        assertTrue(connection.connect());
+
+        assertTrue(connection.isConnected());
+        assertTrue(connection.memberVersion().isEmpty());
+    }
+
+    @Test
     void failedAttemptIsReportedAndRetriedOnlyAfterTheRetryInterval() {
         FakeFactory factory = new FakeFactory();
         factory.failure = new IllegalStateException("Unable to connect to any cluster.");

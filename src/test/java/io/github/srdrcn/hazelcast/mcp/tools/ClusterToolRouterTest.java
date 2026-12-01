@@ -165,6 +165,24 @@ class ClusterToolRouterTest {
     }
 
     @Test
+    void noToolRunsWhileTheMemberVersionIsUnknown() {
+        // connected, but the member list (and with it the version) has not arrived
+        fake.memberVersions = new String[0];
+        registry = new ClusterRegistry(List.of(cluster("only")), ClusterConnectionTest.COMMUNITY, config -> {
+            HazelcastInstance client = fake.create(config);
+            clientsByClusterName.put(config.getClusterName(), client);
+            return client;
+        }, java.time.Duration.ofMillis(50));
+        List<SyncToolSpecification> specs = new ClusterToolRouter(registry).getToolSpecifications();
+
+        CallToolResult result = call(specs, "map_size", Map.of("mapName", "m"));
+
+        assertTrue(result.isError());
+        assertTrue(text(result).contains("version of its members is not known yet"), text(result));
+        verify(clientsByClusterName.get("only-name"), never()).getMap(anyString());
+    }
+
+    @Test
     void capabilityOfAnUnreachableClusterIsDecidedOnFirstSuccessfulConnect() {
         // "late" is an Enterprise-configured cluster that is down at startup: its version is unknown,
         // so vector tools are published. Once it connects as 5.3.8, the call is rejected with the facts.

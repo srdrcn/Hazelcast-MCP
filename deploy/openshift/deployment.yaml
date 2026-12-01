@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hazelcast-mcp-server
+  labels:
+    app.kubernetes.io/name: hazelcast-mcp-server
+spec:
+  # MCP Streamable HTTP sessions are kept in memory, so run a single replica.
+  # (More replicas need session affinity in front of them.)
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hazelcast-mcp-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hazelcast-mcp-server
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true          # OpenShift assigns an arbitrary non-root uid; the image supports that
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hazelcast-mcp-server
+          # Image published by the GitHub Actions workflow of this repository; replace the
+          # account, and prefer a version tag or digest mirrored into your internal registry.
+          image: docker.io/CHANGE_ME/hazelcast-mcp-server:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: mcp
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: HAZELCAST_MCP_CONFIG
+              value: /config/hazelcast-mcp.yaml
+            - name: JAVA_OPTS
+              value: "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+            # One variable per cluster with authentication:
+            # HAZELCAST_MCP_CLUSTER_<ID>_PASSWORD (id upper-cased, '-' becomes '_').
+            - name: HAZELCAST_MCP_CLUSTER_PAYMENTS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hazelcast-mcp-credentials
+                  key: payments-password
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          # The server is up as soon as the port accepts connections, whether or not the
+          # Hazelcast clusters are reachable; cluster outages must not restart the pod.
+          startupProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: config
+          configMap:
+            name: hazelcast-mcp-config
+        - name: tmp
+          emptyDir: {}

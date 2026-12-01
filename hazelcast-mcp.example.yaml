@@ -1,0 +1,113 @@
+# =============================================================================
+# Hazelcast MCP Server — example configuration (copy to hazelcast-mcp.yaml)
+# =============================================================================
+# Pass the file as the first program argument:
+#   java -jar hazelcast-mcp-server.jar /path/to/hazelcast-mcp.yaml
+#
+# Secrets are NOT allowed in this file. Passwords, tokens and keystore passwords
+# come from environment variables or mounted secret files; a value written here
+# is rejected at startup. See "Secrets" in README.md.
+# =============================================================================
+
+hazelcast:
+
+  # Defaults for all clusters; each cluster can override them in its own 'connection' block.
+  connection:
+    connectTimeoutSeconds: 10     # how long one connection attempt may take (1-600)
+    retryIntervalSeconds: 15      # pause between attempts to an unreachable cluster (1-3600)
+
+  clusters:
+
+    # --- A Community 5.3 cluster, read-only (the defaults) -----------------------------------
+    - id: core                    # used as the 'cluster' tool argument and in resource URIs
+      name: core-prod             # Hazelcast cluster name the members were started with
+      members:
+        - "hz-core-1.example.internal:5701"
+        - "hz-core-2.example.internal:5701"
+      edition: community          # community | enterprise (cannot be detected, so it is declared)
+      # No 'security' block: Community members have no security and REJECT a client that
+      # presents username/password credentials.
+      # No 'access' block: the top-level 'access' section below applies (read-only).
+
+    # --- A cluster with authentication and its own access rules -------------------------------
+    - id: payments
+      name: payments-prod
+      members: ["hz-pay-1.example.internal:5701"]
+      edition: enterprise
+      connection:
+        connectTimeoutSeconds: 5
+      security:
+        username: "mcp-reader"
+        # The password is read from HAZELCAST_MCP_CLUSTER_PAYMENTS_PASSWORD by convention
+        # (HAZELCAST_MCP_CLUSTER_<ID>_PASSWORD, id upper-cased, '-' becomes '_').
+        # Alternatives:
+        #   passwordEnv: MY_VARIABLE_NAME
+        #   passwordFile: /var/run/secrets/hazelcast/payments-password
+        # Token authentication instead of username/password:
+        #   tokenEnv: MY_TOKEN_VARIABLE     (or tokenFile, or HAZELCAST_MCP_CLUSTER_PAYMENTS_TOKEN)
+      # Cluster TLS needs the Hazelcast Enterprise client jar (build with -Penterprise).
+      # With the default Community client a cluster with 'tls.enabled: true' cannot be connected.
+      # tls:
+      #   enabled: true
+      #   truststore: /etc/hazelcast-mcp/tls/truststore.p12
+      #   truststoreType: PKCS12
+      #   # password from HAZELCAST_MCP_CLUSTER_PAYMENTS_TRUSTSTORE_PASSWORD,
+      #   # or truststorePasswordEnv / truststorePasswordFile
+      #   keystore: /etc/hazelcast-mcp/tls/keystore.p12     # only for mutual TLS
+      #   keystoreType: PKCS12
+      #   protocol: TLSv1.3
+      #   mutualAuth: true
+      access:                     # replaces the top-level 'access' section for this cluster
+        mode: allowlist           # all | allowlist | denylist
+        allowlist:                # an empty list for a type means "all of that type"
+          maps: ["payment-status", "fx-rates"]
+          queues: []
+          lists: []
+          sets: []
+          multimaps: []
+          topics: []
+          ringbuffers: []
+          atomics: []
+          vectors: []
+        operations:
+          sql: true               # with write=false only a single SELECT statement is accepted
+          write: false
+          clear: false
+
+    # --- A cluster where writes are explicitly allowed -----------------------------------------
+    - id: cache
+      name: cache-test
+      members: ["hz-cache-1.example.internal:5701"]
+      access:
+        mode: denylist
+        denylist:
+          maps: ["internal-config"]
+        operations:
+          sql: true
+          write: true             # put/delete/offer/... and INSERT/UPDATE/DELETE via SQL
+          clear: false            # map_clear / queue_clear; only effective together with write
+
+# MCP server
+mcp:
+  server:
+    name: "hazelcast-mcp-server"
+    version: "1.0.0"
+    transport: "http"             # stdio | http (Streamable HTTP) | sse-legacy
+    http:
+      host: "127.0.0.1"           # default. The endpoint has NO authentication: bind wider
+      port: 8080                  # (e.g. 0.0.0.0 in a container) only behind network controls.
+      # Optional header validation. When either list is set, a request that carries an Origin
+      # header is accepted only if that origin is listed.
+      # allowedOrigins: ["https://chat.example.internal"]
+      # allowedHosts: ["hazelcast-mcp.example.internal:8080"]
+  # Optional custom prompts
+  prompts: []
+
+# Access rules for every cluster without its own 'access' block.
+# These are also the built-in defaults: read-only, SQL limited to SELECT.
+access:
+  mode: "all"
+  operations:
+    sql: true
+    write: false
+    clear: false

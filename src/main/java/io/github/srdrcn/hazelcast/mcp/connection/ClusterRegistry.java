@@ -39,12 +39,25 @@ public class ClusterRegistry implements AutoCloseable {
 
     public ClusterRegistry(List<ClusterSettings> clusters, ClientFeatures clientFeatures,
                            ClientFactory clientFactory) {
+        this(clusters, clientFeatures, clientFactory, null);
+    }
+
+    /**
+     * @param memberListWait how long a connect waits for the first member list; {@code null} for the
+     *                       default (the connect timeout, at most 10 s). Tests shorten it.
+     */
+    public ClusterRegistry(List<ClusterSettings> clusters, ClientFeatures clientFeatures,
+                           ClientFactory clientFactory, Duration memberListWait) {
         if (clusters.isEmpty()) {
             throw new IllegalArgumentException("At least one cluster must be configured");
         }
         this.clientFeatures = clientFeatures;
         for (ClusterSettings settings : clusters) {
-            connections.put(settings.id(), new ClusterConnection(settings, clientFeatures, clientFactory));
+            ClusterConnection connection = new ClusterConnection(settings, clientFeatures, clientFactory);
+            if (memberListWait != null) {
+                connection.memberListWait = memberListWait;
+            }
+            connections.put(settings.id(), connection);
         }
         this.connectExecutor = Executors.newCachedThreadPool(daemonThreads("hazelcast-mcp-connect"));
     }

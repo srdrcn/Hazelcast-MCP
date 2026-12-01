@@ -1,0 +1,25 @@
+# Configuration used by docker-compose.yml: two clusters of different versions behind one server.
+hazelcast:
+  connection:
+    connectTimeoutSeconds: 10
+    retryIntervalSeconds: 15
+  clusters:
+    - id: legacy            # Hazelcast 5.3 member
+      name: legacy
+      members: ["hazelcast-53:5701"]
+      edition: community
+      # no access block: the read-only defaults apply
+    - id: current           # Hazelcast 5.7 member
+      name: current
+      members: ["hazelcast-57:5701"]
+      edition: community
+      access:
+        operations:
+          write: true       # this cluster may be written to; 'clear' stays off
+
+mcp:
+  server:
+    transport: "stdio"      # overridden by HAZELCAST_MCP_TRANSPORT=http in docker-compose.yml
+    http:
+      port: 3000
+      host: "0.0.0.0"       # inside the container; published on the Docker host by compose

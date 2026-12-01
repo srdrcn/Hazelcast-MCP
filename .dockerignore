@@ -1,0 +1,8 @@
+.git
+.github
+target
+deploy
+*.log
+*.md
+!README.md
+dependency-reduced-pom.xml

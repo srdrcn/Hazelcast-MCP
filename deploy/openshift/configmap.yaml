@@ -1,0 +1,58 @@
+# Non-secret configuration of the Hazelcast MCP Server.
+# Passwords are NOT allowed here (the server refuses to start if one is found):
+# they are injected from the Secret in secret.yaml as environment variables.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hazelcast-mcp-config
+  labels:
+    app.kubernetes.io/name: hazelcast-mcp-server
+data:
+  hazelcast-mcp.yaml: |
+    hazelcast:
+      connection:
+        connectTimeoutSeconds: 10
+        retryIntervalSeconds: 15
+      clusters:
+        # A Hazelcast 5.3 cluster without security. Read-only (the default).
+        - id: core
+          name: core-prod
+          members:
+            - "hz-core-1.example.internal:5701"
+            - "hz-core-2.example.internal:5701"
+          edition: community
+
+        # A cluster with authentication. The password comes from the Secret through
+        # HAZELCAST_MCP_CLUSTER_PAYMENTS_PASSWORD (see deployment.yaml). Read-only, two maps only.
+        - id: payments
+          name: payments-prod
+          members:
+            - "hz-pay-1.example.internal:5701"
+          edition: enterprise
+          security:
+            username: "mcp-reader"
+          access:
+            mode: allowlist
+            allowlist:
+              maps: ["payment-status", "fx-rates"]
+            operations:
+              sql: true
+              write: false
+              clear: false
+
+    mcp:
+      server:
+        name: "hazelcast-mcp-server"
+        version: "1.0.0"
+        transport: "http"
+        http:
+          host: "0.0.0.0"     # reachable inside the cluster network; restricted by networkpolicy.yaml
+          port: 8080
+
+    # Default for clusters without their own access block: read-only, SQL limited to SELECT.
+    access:
+      mode: "all"
+      operations:
+        sql: true
+        write: false
+        clear: false
