@@ -20,8 +20,46 @@ class AccessControllerTest {
         AccessController ac = createController("all");
         assertTrue(ac.isMapAccessible("any-map"));
         assertTrue(ac.isVectorAccessible("any-vector"));
-        assertTrue(ac.isWriteAllowed());
         assertTrue(ac.isSqlAllowed());
+    }
+
+    @Test
+    void defaultIsReadOnly() {
+        AccessController ac = new AccessController(new McpServerConfig.AccessConfig());
+
+        assertFalse(ac.isWriteAllowed(), "writes must be enabled explicitly");
+        assertFalse(ac.isClearAllowed());
+        assertTrue(ac.isSqlAllowed(), "SQL stays available, limited to SELECT by SqlTools");
+    }
+
+    @Test
+    void clearNeedsWriteAsWell() {
+        McpServerConfig.AccessConfig config = new McpServerConfig.AccessConfig();
+        config.getOperations().setClear(true);
+        assertFalse(new AccessController(config).isClearAllowed(), "clear without write is still read-only");
+
+        config.getOperations().setWrite(true);
+        assertTrue(new AccessController(config).isClearAllowed());
+    }
+
+    @Test
+    void denylistModeBlocksDeniedVectors() {
+        McpServerConfig.AccessConfig config = new McpServerConfig.AccessConfig();
+        config.setMode("denylist");
+        config.getDenylist().setVectors(List.of("private-embeddings"));
+
+        AccessController ac = new AccessController(config);
+        assertFalse(ac.isVectorAccessible("private-embeddings"));
+        assertTrue(ac.isVectorAccessible("public-embeddings"));
+    }
+
+    @Test
+    void denialMessagesNameTheClusterTheyBelongTo() {
+        AccessController ac = new AccessController(new McpServerConfig.AccessConfig(), "core-prod");
+
+        String message = ac.getDenialMessage("put", "my-map");
+        assertTrue(message.contains("Write operations are disabled for cluster 'core-prod'"), message);
+        assertTrue(message.contains("access block of cluster 'core-prod'"), message);
     }
 
     @Test
@@ -90,7 +128,7 @@ class AccessControllerTest {
 
         String writeMsg = ac.getDenialMessage("put", "my-map");
         assertTrue(writeMsg.contains("Write operations are disabled"));
-        assertTrue(writeMsg.contains("access.operations.write"));
+        assertTrue(writeMsg.contains("operations.write: true"));
     }
 
     @Test

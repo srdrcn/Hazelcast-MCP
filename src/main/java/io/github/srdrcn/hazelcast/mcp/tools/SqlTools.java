@@ -4,6 +4,8 @@ import com.hazelcast.core.HazelcastInstance;
 import io.github.srdrcn.hazelcast.mcp.access.AccessController;
 import io.github.srdrcn.hazelcast.mcp.serialization.JsonSerializer;
 import io.github.srdrcn.hazelcast.mcp.util.ErrorTranslator;
+import io.github.srdrcn.hazelcast.mcp.util.SqlStatementInspector;
+import com.hazelcast.sql.SqlExpectedResultType;
 import com.hazelcast.sql.SqlResult;
 import com.hazelcast.sql.SqlRow;
 import com.hazelcast.sql.SqlRowMetadata;
@@ -85,7 +87,8 @@ public class SqlTools {
         return new McpServerFeatures.SyncToolSpecification(
                 Tool.builder().name("sql_execute")
                         .description("Execute a SQL query against Hazelcast and return results as JSON. "
-                                + "Supports SELECT, INSERT, UPDATE, DELETE. Use parameterized queries (?) to prevent injection.")
+                                + "Supports SELECT, INSERT, UPDATE, DELETE. Use parameterized queries (?) to prevent injection. "
+                                + "On a read-only cluster (the default) only SELECT is accepted.")
                         .inputSchema(JSON_MAPPER, schema).build(),
                 (exchange, request) -> {
                     Map<String, Object> args = request.arguments();
@@ -100,15 +103,20 @@ public class SqlTools {
                             return errorResult(accessController.getDenialMessage("sql", ""));
                         }
 
-                        // Check for write operations
-                        String upperQuery = query.trim().toUpperCase();
-                        if ((upperQuery.startsWith("INSERT") || upperQuery.startsWith("UPDATE")
-                                || upperQuery.startsWith("DELETE")) && !accessController.isWriteAllowed()) {
-                            return errorResult("Write SQL operations (INSERT/UPDATE/DELETE) are disabled. "
-                                    + "Set 'access.operations.write: true' in hazelcast-mcp.yaml to enable.");
+                        // Read-only cluster: SELECT and nothing else. The keyword test is the policy;
+                        // asking the engine for a row-producing statement is a second line of defence,
+                        // enforced by the member itself before anything is executed.
+                        boolean readOnly = !accessController.isWriteAllowed();
+                        if (readOnly && !SqlStatementInspector.isSingleSelect(query)) {
+                            return errorResult("Only SELECT statements are allowed: "
+                                    + accessController.getDenialMessage("put", "")
+                                    + " (Mappings can still be listed with sql_show_mappings.)");
                         }
 
                         SqlStatement statement = new SqlStatement(query);
+                        if (readOnly) {
+                            statement.setExpectedResultType(SqlExpectedResultType.ROWS);
+                        }
                         for (Object param : params) {
                             statement.addParameter(param);
                         }
@@ -197,7 +205,7 @@ public class SqlTools {
                         }
                         if (!accessController.isWriteAllowed()) {
                             return errorResult("Write SQL operations (CREATE MAPPING) are disabled. "
-                                    + "Set 'access.operations.write: true' in hazelcast-mcp.yaml to enable.");
+                                    + accessController.getDenialMessage("put", mappingName));
                         }
 
                         String sql = String.format(
@@ -242,7 +250,7 @@ public class SqlTools {
                         }
                         if (!accessController.isWriteAllowed()) {
                             return errorResult("Write SQL operations (DROP MAPPING) are disabled. "
-                                    + "Set 'access.operations.write: true' in hazelcast-mcp.yaml to enable.");
+                                    + accessController.getDenialMessage("put", mappingName));
                         }
 
                         String sql = String.format("DROP MAPPING IF EXISTS \"%s\"", mappingName);

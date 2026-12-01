@@ -1,44 +1,28 @@
-# Hazelcast MCP Server Configuration
-# See README.md for full documentation
+# Hazelcast MCP Server — built-in default configuration
+#
+# Used only when no configuration file is given. It targets a single local cluster in read-only
+# mode. See hazelcast-mcp.example.yaml in the repository for a multi-cluster configuration and
+# README.md for the full reference.
 
-# Hazelcast Connection
 hazelcast:
   cluster:
     name: "dev"
     members:
       - "127.0.0.1:5701"
-  security:
-    username: ""
-    password: ""
-    token: ""
-  tls:
-    enabled: false
-    keystore: ""
-    truststore: ""
-  serialization:
-    compact:
-      classes: []
 
-# MCP Server Configuration
 mcp:
   server:
     name: "hazelcast-mcp-server"
     version: "1.0.0"
-    transport: "stdio"  # or "http"
+    transport: "stdio"   # "stdio", "http" (Streamable HTTP) or "sse-legacy"
     http:
       port: 8080
-      host: "0.0.0.0"
+      host: "127.0.0.1"  # the HTTP endpoint is unauthenticated: bind wider only behind network controls
 
-# Access Control
+# Access control. Read-only is the default: no writes, no clear, SQL limited to SELECT.
 access:
-  mode: "all"  # "all", "allowlist", "denylist"
-  allowlist:
-    maps: []
-    queues: []
-    vectors: []
-  denylist:
-    maps: []
+  mode: "all"            # "all", "allowlist", "denylist"
   operations:
     sql: true
-    write: true
-    clear: false  # destructive operations disabled by default
+    write: false
+    clear: false

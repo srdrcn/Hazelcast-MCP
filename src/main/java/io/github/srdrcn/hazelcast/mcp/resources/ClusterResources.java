@@ -4,6 +4,7 @@ import com.hazelcast.cluster.Member;
 import com.hazelcast.core.DistributedObject;
 import com.hazelcast.core.HazelcastInstance;
 import com.hazelcast.map.IMap;
+import io.github.srdrcn.hazelcast.mcp.audit.AuditLogger;
 import io.github.srdrcn.hazelcast.mcp.capability.Capability;
 import io.github.srdrcn.hazelcast.mcp.capability.CapabilityRules;
 import io.github.srdrcn.hazelcast.mcp.capability.ClusterDescriber;
@@ -57,18 +58,35 @@ public class ClusterResources {
     /** The cluster index plus the three fixed resources of each configured cluster. */
     public List<SyncResourceSpecification> getResourceSpecifications() {
         List<SyncResourceSpecification> specs = new ArrayList<>();
-        specs.add(clusters());
+        specs.add(audited(clusters(), "-"));
         for (ClusterConnection connection : registry.all()) {
-            specs.add(clusterInfo(connection));
-            specs.add(clusterHealth(connection));
-            specs.add(structuresList(connection));
+            specs.add(audited(clusterInfo(connection), connection.id()));
+            specs.add(audited(clusterHealth(connection), connection.id()));
+            specs.add(audited(structuresList(connection), connection.id()));
         }
         return specs;
     }
 
     /** Resources that take a structure name. */
     public List<SyncResourceTemplateSpecification> getResourceTemplateSpecifications() {
-        return List.of(mapInfo(), vectorInfo());
+        List<SyncResourceTemplateSpecification> specs = new ArrayList<>();
+        for (SyncResourceTemplateSpecification spec : List.of(mapInfo(), vectorInfo())) {
+            specs.add(new SyncResourceTemplateSpecification(spec.resourceTemplate(), (exchange, request) -> {
+                ReadResourceResult result = spec.readHandler().apply(exchange, request);
+                AuditLogger.resourceRead(request.uri(), "-", AuditLogger.OUTCOME_OK, exchange);
+                return result;
+            }));
+        }
+        return specs;
+    }
+
+    /** Every resource read leaves an audit record, like a tool call. */
+    private static SyncResourceSpecification audited(SyncResourceSpecification spec, String clusterId) {
+        return new SyncResourceSpecification(spec.resource(), (exchange, request) -> {
+            ReadResourceResult result = spec.readHandler().apply(exchange, request);
+            AuditLogger.resourceRead(spec.resource().uri(), clusterId, AuditLogger.OUTCOME_OK, exchange);
+            return result;
+        });
     }
 
     public static String clusterInfoUri(String clusterId) {

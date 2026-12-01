@@ -15,9 +15,19 @@ public class AccessController {
     private static final Logger logger = LoggerFactory.getLogger(AccessController.class);
 
     private final McpServerConfig.AccessConfig accessConfig;
+    private final String clusterId;
 
     public AccessController(McpServerConfig.AccessConfig accessConfig) {
+        this(accessConfig, null);
+    }
+
+    /**
+     * @param clusterId id of the cluster these rules belong to; only used to make denial messages
+     *                  point at the right place in the configuration
+     */
+    public AccessController(McpServerConfig.AccessConfig accessConfig, String clusterId) {
         this.accessConfig = accessConfig;
+        this.clusterId = clusterId;
     }
 
     /**
@@ -101,26 +111,32 @@ public class AccessController {
      * Check if destructive operations (clear, etc.) are allowed.
      */
     public boolean isClearAllowed() {
-        return accessConfig.getOperations().isClear();
+        // clearing is a write: a read-only cluster stays read-only whatever 'clear' says
+        return accessConfig.getOperations().isClear() && accessConfig.getOperations().isWrite();
     }
 
     /**
      * Get a human-readable denial message.
      */
     public String getDenialMessage(String operation, String structureName) {
+        String scope = clusterId != null ? " for cluster '" + clusterId + "'" : "";
+        String where = clusterId != null
+                ? "in the access block of cluster '" + clusterId + "' in hazelcast-mcp.yaml"
+                : "in the access block in hazelcast-mcp.yaml";
         if (!isWriteAllowed() && isWriteOperation(operation)) {
-            return "Write operations are disabled in the server configuration. "
-                    + "Set 'access.operations.write: true' in hazelcast-mcp.yaml to enable writes.";
+            return "Write operations are disabled" + scope + " (read-only is the default). "
+                    + "An administrator can enable them with 'operations.write: true' " + where + ".";
         }
         if (!isSqlAllowed() && "sql".equals(operation)) {
-            return "SQL operations are disabled in the server configuration. "
-                    + "Set 'access.operations.sql: true' in hazelcast-mcp.yaml to enable SQL.";
+            return "SQL operations are disabled" + scope + ". "
+                    + "An administrator can enable them with 'operations.sql: true' " + where + ".";
         }
         if (!isClearAllowed() && "clear".equals(operation)) {
-            return "Destructive operations (clear) are disabled by default for safety. "
-                    + "Set 'access.operations.clear: true' in hazelcast-mcp.yaml to enable.";
+            return "Destructive operations (clear) are disabled" + scope + " by default for safety. "
+                    + "An administrator can enable them with 'operations.clear: true' " + where + ".";
         }
-        return "Access denied to '" + structureName + "'. Check the access control configuration in hazelcast-mcp.yaml.";
+        return "Access denied to '" + structureName + "'" + scope
+                + ". Check the access control configuration in hazelcast-mcp.yaml.";
     }
 
     private boolean isStructureAccessible(String name, String type) {
@@ -149,6 +165,7 @@ public class AccessController {
         if ("denylist".equalsIgnoreCase(mode)) {
             List<String> denied = switch (type) {
                 case "map" -> accessConfig.getDenylist().getMaps();
+                case "vector" -> accessConfig.getDenylist().getVectors();
                 case "queue" -> accessConfig.getDenylist().getQueues();
                 case "list" -> accessConfig.getDenylist().getLists();
                 case "set" -> accessConfig.getDenylist().getSets();

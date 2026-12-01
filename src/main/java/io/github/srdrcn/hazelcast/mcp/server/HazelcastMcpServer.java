@@ -13,13 +13,19 @@ import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
+import io.modelcontextprotocol.server.transport.DefaultServerTransportSecurityValidator;
+import io.modelcontextprotocol.server.transport.ServerTransportSecurityValidator;
 import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
 import io.modelcontextprotocol.server.transport.HttpServletSseServerTransportProvider;
 import io.modelcontextprotocol.server.transport.HttpServletStreamableServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema.ServerCapabilities;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
+import jakarta.servlet.Servlet;
+import org.eclipse.jetty.server.HttpConfiguration;
+import org.eclipse.jetty.server.HttpConnectionFactory;
 import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.ServerConnector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -49,6 +55,7 @@ public class HazelcastMcpServer {
     private ClusterRegistry registry;
     private McpServerConfig config;
     private Server jettyServer; // only used for HTTP transports
+    private ServerConnector httpConnector;
     private boolean stopped;
 
     public static void main(String[] args) throws Exception {
@@ -112,13 +119,9 @@ public class HazelcastMcpServer {
         logger.info("Hazelcast MCP Server started successfully");
         logger.info("  Transport: {}", transport);
         if ("sse".equalsIgnoreCase(transport) || "http".equalsIgnoreCase(transport)) {
-            logger.info("  Streamable HTTP endpoint: http://{}:{}/mcp",
-                    config.getMcp().getServer().getHttp().getHost(),
-                    config.getMcp().getServer().getHttp().getPort());
+            logger.info("  Streamable HTTP endpoint: http://{}:{}/mcp", boundHost(), httpPort());
         } else if ("sse-legacy".equalsIgnoreCase(transport)) {
-            logger.info("  SSE endpoint: http://{}:{}/sse",
-                    config.getMcp().getServer().getHttp().getHost(),
-                    config.getMcp().getServer().getHttp().getPort());
+            logger.info("  SSE endpoint: http://{}:{}/sse", boundHost(), httpPort());
         }
         logger.info("  Tools registered: {}", allTools.size());
         logger.info("  Resources registered: {} (+ {} templates)", allResources.size(), allResourceTemplates.size());
@@ -177,14 +180,12 @@ public class HazelcastMcpServer {
             List<McpServerFeatures.SyncResourceTemplateSpecification> resourceTemplates,
             List<McpServerFeatures.SyncPromptSpecification> prompts) throws Exception {
 
-        int port = config.getMcp().getServer().getHttp().getPort();
-        String host = config.getMcp().getServer().getHttp().getHost();
-
         // Create Streamable HTTP transport provider (supports protocol 2025-06-18)
         HttpServletStreamableServerTransportProvider streamableTransport =
                 HttpServletStreamableServerTransportProvider.builder()
                         .jsonMapper(new JacksonMcpJsonMapper(new ObjectMapper()))
                         .mcpEndpoint("/mcp")
+                        .securityValidator(securityValidator())
                         .build();
 
         // Build MCP server with Streamable HTTP transport
@@ -203,16 +204,8 @@ public class HazelcastMcpServer {
                 .prompts(prompts)
                 .build();
 
-        // Set up embedded Jetty 12 server
-        jettyServer = new Server(port);
-
-        ServletContextHandler context = new ServletContextHandler();
-        context.setContextPath("/");
-        context.addServlet(new ServletHolder("mcp-streamable", streamableTransport), "/*");
-        jettyServer.setHandler(context);
-
-        jettyServer.start();
-        logger.info("Jetty Streamable HTTP server listening on {}:{}", host, port);
+        startJetty("mcp-streamable", streamableTransport);
+        logger.info("Jetty Streamable HTTP server listening on {}:{}", boundHost(), httpPort());
     }
 
     /**
@@ -225,14 +218,12 @@ public class HazelcastMcpServer {
             List<McpServerFeatures.SyncResourceTemplateSpecification> resourceTemplates,
             List<McpServerFeatures.SyncPromptSpecification> prompts) throws Exception {
 
-        int port = config.getMcp().getServer().getHttp().getPort();
-        String host = config.getMcp().getServer().getHttp().getHost();
-
         // Create SSE transport provider (protocol 2024-11-05 only)
         HttpServletSseServerTransportProvider sseTransport =
                 HttpServletSseServerTransportProvider.builder()
                         .jsonMapper(new JacksonMcpJsonMapper(new ObjectMapper()))
                         .messageEndpoint("/mcp/message")
+                        .securityValidator(securityValidator())
                         .build();
 
         // Build MCP server with SSE transport
@@ -251,16 +242,66 @@ public class HazelcastMcpServer {
                 .prompts(prompts)
                 .build();
 
-        // Set up embedded Jetty 12 server
-        jettyServer = new Server(port);
+        startJetty("mcp-sse", sseTransport);
+        logger.info("Jetty SSE server listening on {}:{}", boundHost(), httpPort());
+    }
+
+    /**
+     * Start embedded Jetty 12 on the configured host and port (not on all interfaces unless the
+     * configuration says so).
+     */
+    private void startJetty(String servletName, Servlet servlet) throws Exception {
+        McpServerConfig.HttpConfig http = config.getMcp().getServer().getHttp();
+        String host = boundHost();
+
+        Server server = new Server();
+        HttpConfiguration httpConfiguration = new HttpConfiguration();
+        httpConfiguration.setSendServerVersion(false);
+        ServerConnector connector = new ServerConnector(server, new HttpConnectionFactory(httpConfiguration));
+        connector.setHost(host);
+        connector.setPort(http.getPort());
+        server.addConnector(connector);
 
         ServletContextHandler context = new ServletContextHandler();
         context.setContextPath("/");
-        context.addServlet(new ServletHolder("mcp-sse", sseTransport), "/*");
-        jettyServer.setHandler(context);
+        context.addServlet(new ServletHolder(servletName, servlet), "/*");
+        server.setHandler(context);
 
-        jettyServer.start();
-        logger.info("Jetty SSE server listening on {}:{}", host, port);
+        jettyServer = server;
+        httpConnector = connector;
+        server.start();
+
+        if (!isLoopback(host)) {
+            logger.warn("The MCP HTTP endpoint has no authentication of its own and is bound to {}. "
+                    + "Make sure only trusted clients can reach it (for example with a NetworkPolicy).", host);
+        }
+    }
+
+    private String boundHost() {
+        String host = config.getMcp().getServer().getHttp().getHost();
+        return host == null || host.isBlank() ? "127.0.0.1" : host.trim();
+    }
+
+    private static boolean isLoopback(String host) {
+        return host.equals("localhost") || host.startsWith("127.") || host.equals("::1") || host.equals("[::1]");
+    }
+
+    /** Origin/Host header validation if configured; otherwise requests are not restricted by header. */
+    private ServerTransportSecurityValidator securityValidator() {
+        McpServerConfig.HttpConfig http = config.getMcp().getServer().getHttp();
+        if (http.getAllowedOrigins().isEmpty() && http.getAllowedHosts().isEmpty()) {
+            return ServerTransportSecurityValidator.NOOP;
+        }
+        return DefaultServerTransportSecurityValidator.builder()
+                .allowedOrigins(http.getAllowedOrigins())
+                .allowedHosts(http.getAllowedHosts())
+                .build();
+    }
+
+    /** The port the HTTP transport actually listens on (useful with port 0), or -1 for stdio. */
+    public int httpPort() {
+        ServerConnector connector = httpConnector;
+        return connector != null ? connector.getLocalPort() : -1;
     }
 
     public synchronized void stop() {

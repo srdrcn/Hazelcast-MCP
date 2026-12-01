@@ -307,14 +307,30 @@ public class McpServerConfig {
         public void setHttp(HttpConfig http) { this.http = http; }
     }
 
+    /**
+     * HTTP listener for the Streamable HTTP / SSE transports. The endpoint has no authentication of
+     * its own, so it binds to loopback unless told otherwise; restrict who can reach it on the network.
+     */
     public static class HttpConfig {
         private int port = 8080;
-        private String host = "0.0.0.0";
+        private String host = "127.0.0.1";
+        private List<String> allowedOrigins = List.of();
+        private List<String> allowedHosts = List.of();
 
         public int getPort() { return port; }
         public void setPort(int port) { this.port = port; }
         public String getHost() { return host; }
         public void setHost(String host) { this.host = host; }
+        /** If non-empty (or allowedHosts is), requests with an Origin header are accepted only for these origins. */
+        public List<String> getAllowedOrigins() { return allowedOrigins; }
+        public void setAllowedOrigins(List<String> allowedOrigins) {
+            this.allowedOrigins = allowedOrigins != null ? allowedOrigins : List.of();
+        }
+        /** If non-empty, the Host header must be one of these values (DNS-rebinding protection). */
+        public List<String> getAllowedHosts() { return allowedHosts; }
+        public void setAllowedHosts(List<String> allowedHosts) {
+            this.allowedHosts = allowedHosts != null ? allowedHosts : List.of();
+        }
     }
 
     public static class AccessConfig {
@@ -366,6 +382,7 @@ public class McpServerConfig {
 
     public static class DenylistConfig {
         private List<String> maps = List.of();
+        private List<String> vectors = List.of();
         private List<String> queues = List.of();
         private List<String> lists = List.of();
         private List<String> sets = List.of();
@@ -376,6 +393,8 @@ public class McpServerConfig {
 
         public List<String> getMaps() { return maps; }
         public void setMaps(List<String> maps) { this.maps = maps; }
+        public List<String> getVectors() { return vectors; }
+        public void setVectors(List<String> vectors) { this.vectors = vectors; }
         public List<String> getQueues() { return queues; }
         public void setQueues(List<String> queues) { this.queues = queues; }
         public List<String> getLists() { return lists; }
@@ -392,9 +411,13 @@ public class McpServerConfig {
         public void setAtomics(List<String> atomics) { this.atomics = atomics; }
     }
 
+    /**
+     * Operation switches. The default is read-only: no writes, no clear, and SQL limited to SELECT.
+     * {@code clear} only takes effect together with {@code write}.
+     */
     public static class OperationsConfig {
         private boolean sql = true;
-        private boolean write = true;
+        private boolean write = false; // read-only unless a cluster's access block enables writes
         private boolean clear = false; // destructive ops disabled by default
 
         public boolean isSql() { return sql; }
@@ -504,6 +527,18 @@ public class McpServerConfig {
         String transport = env(ENV_PREFIX + "TRANSPORT");
         if (transport != null) {
             mcp.getServer().setTransport(transport);
+        }
+        String httpHost = env(ENV_PREFIX + "HTTP_HOST");
+        if (httpHost != null) {
+            mcp.getServer().getHttp().setHost(httpHost);
+        }
+        String httpPort = env(ENV_PREFIX + "HTTP_PORT");
+        if (httpPort != null) {
+            try {
+                mcp.getServer().getHttp().setPort(Integer.parseInt(httpPort.trim()));
+            } catch (NumberFormatException e) {
+                throw new ConfigurationException(ENV_PREFIX + "HTTP_PORT must be a number");
+            }
         }
         String accessMode = env(ENV_PREFIX + "ACCESS_MODE");
         if (accessMode != null) {

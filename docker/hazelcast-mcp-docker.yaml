@@ -1,8 +1,8 @@
 # =============================================================================
-# Hazelcast MCP Server — Docker Configuration
+# Hazelcast MCP Server — configuration baked into the container image
 # =============================================================================
-# This config is used inside the Docker container.
-# Environment variables override these values (see README for full list).
+# Mount your own file over /app/hazelcast-mcp.yaml for a real deployment.
+# Environment variables override some values (see README).
 # =============================================================================
 
 hazelcast:
@@ -10,15 +10,6 @@ hazelcast:
     name: "dev"
     members:
       - "hazelcast:5701"
-  security:
-    username: ""
-    password: ""
-    token: ""
-  tls:
-    enabled: false
-  serialization:
-    compact:
-      classes: []
 
 mcp:
   server:
@@ -27,18 +18,12 @@ mcp:
     transport: "stdio"
     http:
       port: 3000
-      host: "0.0.0.0"
-  prompts: []
+      host: "0.0.0.0"    # inside a container; the endpoint is unauthenticated, restrict it on the network
 
+# Read-only by default: no writes, no clear, SQL limited to SELECT.
 access:
   mode: "all"
-  allowlist:
-    maps: []
-    queues: []
-    vectors: []
-  denylist:
-    maps: []
   operations:
     sql: true
-    write: true
+    write: false
     clear: false

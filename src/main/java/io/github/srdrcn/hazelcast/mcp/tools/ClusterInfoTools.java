@@ -1,6 +1,7 @@
 package io.github.srdrcn.hazelcast.mcp.tools;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.srdrcn.hazelcast.mcp.audit.AuditLogger;
 import io.github.srdrcn.hazelcast.mcp.capability.ClusterDescriber;
 import io.github.srdrcn.hazelcast.mcp.connection.ClusterRegistry;
 import io.github.srdrcn.hazelcast.mcp.serialization.JsonSerializer;
@@ -47,11 +48,15 @@ public class ClusterInfoTools {
                                 + "from this list as the 'cluster' argument of the other tools.")
                         .inputSchema(JSON_MAPPER, schema).build(),
                 (exchange, request) -> {
+                    long start = System.nanoTime();
                     try {
-                        return new CallToolResult(List.of(new TextContent(
-                                JsonSerializer.toJsonString(ClusterDescriber.describeAll(registry)))),
-                                false, null, null);
+                        String json = JsonSerializer.toJsonString(ClusterDescriber.describeAll(registry));
+                        AuditLogger.toolCall(LIST_CLUSTERS, "-", "-", AuditLogger.OUTCOME_OK, null,
+                                (System.nanoTime() - start) / 1_000_000, exchange);
+                        return new CallToolResult(List.of(new TextContent(json)), false, null, null);
                     } catch (Exception e) {
+                        AuditLogger.toolCall(LIST_CLUSTERS, "-", "-", AuditLogger.OUTCOME_ERROR, null,
+                                (System.nanoTime() - start) / 1_000_000, exchange);
                         return new CallToolResult(List.of(new TextContent(
                                 "list_clusters failed: " + e.getClass().getSimpleName())), true, null, null);
                     }

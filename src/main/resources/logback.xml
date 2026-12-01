@@ -16,6 +16,9 @@
     </appender>
 
     <logger name="io.github.srdrcn.hazelcast.mcp" level="INFO"/>
+    <!-- One line per tool call / resource read: cluster, tool, target structure, outcome.
+         Kept at INFO whatever the root level is; never contains keys, values, SQL text or secrets. -->
+    <logger name="hazelcast.mcp.audit" level="INFO"/>
     <logger name="com.hazelcast" level="WARN"/>
     <logger name="io.modelcontextprotocol" level="INFO"/>
 

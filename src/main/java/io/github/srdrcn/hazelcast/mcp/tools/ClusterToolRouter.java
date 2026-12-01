@@ -2,6 +2,7 @@ package io.github.srdrcn.hazelcast.mcp.tools;
 
 import com.hazelcast.core.HazelcastInstance;
 import io.github.srdrcn.hazelcast.mcp.access.AccessController;
+import io.github.srdrcn.hazelcast.mcp.audit.AuditLogger;
 import io.github.srdrcn.hazelcast.mcp.capability.Capability;
 import io.github.srdrcn.hazelcast.mcp.capability.CapabilityRules;
 import io.github.srdrcn.hazelcast.mcp.capability.Support;
@@ -105,51 +106,76 @@ public class ClusterToolRouter {
     }
 
     private CallToolResult route(String toolName, McpSyncServerExchange exchange, CallToolRequest request) {
+        long start = System.nanoTime();
         Map<String, Object> arguments = request.arguments() != null ? request.arguments() : Map.of();
         CallToolRequest call = request.arguments() != null ? request
                 : new CallToolRequest(request.name(), arguments, request.meta());
+        String target = AuditLogger.target(toolName, arguments);
 
         Object requested = arguments.get(CLUSTER_PARAM);
         if (requested != null && !(requested instanceof String)) {
-            return error("Parameter 'cluster' must be a string. Available cluster ids: "
-                    + String.join(", ", registry.ids()));
+            return rejected(toolName, "?", target, "invalid_cluster_argument", start, exchange,
+                    "Parameter 'cluster' must be a string. Available cluster ids: "
+                            + String.join(", ", registry.ids()));
         }
 
         ClusterConnection connection;
         try {
             connection = registry.resolve((String) requested);
         } catch (UnknownClusterException e) {
-            return error(e.getMessage());
+            return rejected(toolName, requested != null ? (String) requested : "-", target,
+                    "unknown_cluster", start, exchange, e.getMessage());
         }
+        String cluster = connection.id();
 
         // What can be ruled out without the member version (client jar, edition) is ruled out first,
         // so the answer does not depend on whether the cluster happens to be reachable.
         Capability capability = Capability.forTool(toolName);
         Support support = CapabilityRules.evaluate(capability, connection, clientFeatures);
         if (support.isUnsupported()) {
-            return error(unsupported(toolName, connection, support));
+            return rejected(toolName, cluster, target, "unsupported", start, exchange,
+                    unsupported(toolName, connection, support));
         }
 
         try {
             connection.getClient(); // connects on first use; fails fast while the cluster is down
         } catch (ClusterUnavailableException e) {
-            return error(e.getMessage());
+            return rejected(toolName, cluster, target, "cluster_unavailable", start, exchange, e.getMessage());
         }
 
         // Now the member version is known for certain.
         support = CapabilityRules.evaluate(capability, connection, clientFeatures);
         if (support.isUnsupported()) {
-            return error(unsupported(toolName, connection, support));
+            return rejected(toolName, cluster, target, "unsupported", start, exchange,
+                    unsupported(toolName, connection, support));
         }
 
+        CallToolResult result;
         try {
-            return toolsByCluster.get(connection.id()).get(toolName).callHandler().apply(exchange, call);
+            result = toolsByCluster.get(cluster).get(toolName).callHandler().apply(exchange, call);
         } catch (ClusterUnavailableException e) {
-            return error(e.getMessage()); // the connection dropped between the check and the call
+            // the connection dropped between the check and the call
+            return rejected(toolName, cluster, target, "cluster_unavailable", start, exchange, e.getMessage());
         } catch (RuntimeException e) {
-            return error(toolName + " failed on cluster '" + connection.id() + "': "
+            result = error(toolName + " failed on cluster '" + cluster + "': "
                     + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
         }
+        AuditLogger.toolCall(toolName, cluster, target,
+                Boolean.TRUE.equals(result.isError()) ? AuditLogger.OUTCOME_ERROR : AuditLogger.OUTCOME_OK,
+                null, elapsedMs(start), exchange);
+        return result;
+    }
+
+    /** Turn a call down before the tool runs, and say so in the audit log. */
+    private static CallToolResult rejected(String toolName, String cluster, String target, String reason,
+                                           long start, McpSyncServerExchange exchange, String message) {
+        AuditLogger.toolCall(toolName, cluster, target, AuditLogger.OUTCOME_REJECTED, reason,
+                elapsedMs(start), exchange);
+        return error(message);
+    }
+
+    private static long elapsedMs(long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000;
     }
 
     private static String unsupported(String toolName, ClusterConnection connection, Support support) {

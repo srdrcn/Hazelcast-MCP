@@ -68,7 +68,7 @@ public class ClusterConnection implements AutoCloseable {
     ClusterConnection(ClusterSettings settings, ClientFeatures clientFeatures, ClientFactory clientFactory,
                       LongSupplier nanoClock) {
         this.settings = settings;
-        this.accessController = new AccessController(settings.access());
+        this.accessController = new AccessController(settings.access(), settings.id());
         this.clientFeatures = clientFeatures;
         this.clientFactory = clientFactory;
         this.nanoClock = nanoClock;

@@ -141,6 +141,9 @@ public class VectorTools {
                     if (!vectorModuleAvailable) {
                         return unavailableResult();
                     }
+                    if (!accessController.isVectorAccessible((String) args.get("collectionName"))) {
+                        return errorResult(accessController.getDenialMessage("search", (String) args.get("collectionName")));
+                    }
                     if (!accessController.isWriteAllowed()) {
                         return errorResult(accessController.getDenialMessage("put", (String) args.get("collectionName")));
                     }
@@ -171,6 +174,9 @@ public class VectorTools {
                     if (!vectorModuleAvailable) {
                         return unavailableResult();
                     }
+                    if (!accessController.isVectorAccessible((String) args.get("collectionName"))) {
+                        return errorResult(accessController.getDenialMessage("search", (String) args.get("collectionName")));
+                    }
                     try {
                         return doVectorGet(args);
                     } catch (Exception e) {
@@ -197,6 +203,9 @@ public class VectorTools {
                     Map<String, Object> args = request.arguments();
                     if (!vectorModuleAvailable) {
                         return unavailableResult();
+                    }
+                    if (!accessController.isVectorAccessible((String) args.get("collectionName"))) {
+                        return errorResult(accessController.getDenialMessage("search", (String) args.get("collectionName")));
                     }
                     if (!accessController.isWriteAllowed()) {
                         return errorResult(accessController.getDenialMessage("delete", (String) args.get("collectionName")));
